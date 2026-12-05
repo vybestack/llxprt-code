@@ -230,6 +230,8 @@ function normalizeTodoSnapshotEntry(todo: Todo): Todo {
 
 export const MAX_TURNS = 100;
 const MAX_RETRIES = 3;
+const CONTINUE_REQUEST_TEXT =
+  'System: Continue and take the next concrete action now. Use tools if needed.';
 
 /**
  * Narrows the contract-level {@link AgentRequestInput} to the neutral
@@ -524,7 +526,6 @@ export class MessageStreamOrchestrator {
 
       const postTurnResult: PostTurnResult = yield* this._evaluatePostTurn(
         iterResult,
-        baseRequest,
         retryCount,
         ctx,
       );
@@ -644,7 +645,6 @@ export class MessageStreamOrchestrator {
 
   private async *_evaluatePostTurn(
     iter: IterationResult,
-    baseRequest: AgentMessageInput,
     retryCount: number,
     ctx: StreamContext,
   ): AsyncGenerator<ServerAgentStreamEvent, PostTurnResult> {
@@ -683,25 +683,15 @@ export class MessageStreamOrchestrator {
       return {
         done: false,
         retryCount: newRetry,
-        newBaseRequest: [
-          {
-            text: 'System: Continue and take the next concrete action now. Use tools if needed.',
-          } as ContentBlock,
-        ],
+        newBaseRequest: [{ type: 'text', text: CONTINUE_REQUEST_TEXT }],
       };
     }
 
-    return yield* this._evaluateTodoContinuation(
-      iter,
-      baseRequest,
-      retryCount,
-      ctx,
-    );
+    return yield* this._evaluateTodoContinuation(iter, retryCount, ctx);
   }
 
   private async *_evaluateTodoContinuation(
     iter: IterationResult,
-    baseRequest: AgentMessageInput,
     retryCount: number,
     ctx: StreamContext,
   ): AsyncGenerator<ServerAgentStreamEvent, PostTurnResult> {
@@ -743,9 +733,6 @@ export class MessageStreamOrchestrator {
         todoContinuationService,
         latestSnapshot,
         activeTodos,
-        baseRequest,
-        iter.deferredEvents,
-        ctx,
       );
       if (newBase === undefined) {
         return { done: true, retryCount: newRetry, newBaseRequest: undefined };
@@ -754,7 +741,11 @@ export class MessageStreamOrchestrator {
     }
 
     todoContinuationService.lastTodoSnapshot = latestSnapshot;
-    return { done: false, retryCount: newRetry, newBaseRequest: undefined };
+    return {
+      done: false,
+      retryCount: newRetry,
+      newBaseRequest: [{ type: 'text', text: CONTINUE_REQUEST_TEXT }],
+    };
   }
 
   private async *_finishWithToolCalls(
@@ -793,9 +784,6 @@ export class MessageStreamOrchestrator {
     todoContinuationService: TodoContinuationService,
     latestSnapshot: Todo[],
     activeTodos: Todo[],
-    baseRequest: AgentMessageInput,
-    _deferredEvents: ServerAgentStreamEvent[],
-    _ctx: StreamContext,
   ): Promise<AgentMessageInput | undefined> {
     const previousSnapshot = todoContinuationService.lastTodoSnapshot ?? [];
     const snapshotUnchanged = todoContinuationService.areTodoSnapshotsEqual(
@@ -819,10 +807,7 @@ export class MessageStreamOrchestrator {
       return undefined;
     }
 
-    return todoContinuationService.appendSystemReminderToRequest(
-      iContentFromAgentMessageInput(baseRequest),
-      followUpReminder,
-    );
+    return [{ type: 'text', text: followUpReminder }];
   }
 
   private _applyComplexityAnalysis(
