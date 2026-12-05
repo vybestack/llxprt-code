@@ -20,7 +20,11 @@ import { createSessionPolicyFixture } from './__tests__/session-policy-fixture.j
  * @requirement REQ-3048-007 (review findings 2, 3, 4)
  */
 
-import { describe, it, expect, vi, beforeEach } from 'bun:test';
+import { describe, it, expect, vi, onTestFinished } from 'bun:test';
+import { mkdtempSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { AgentMessageInput } from '@vybestack/llxprt-code-core/llm-types/index.js';
 import type {
   ServerAgentStreamEvent,
@@ -28,51 +32,38 @@ import type {
   ThoughtSummary,
   ToolCallRequestInfo,
 } from './turn.js';
-import { AgentEventType } from './turn.js';
-import type { ChatSession } from './chatSession.js';
+import { AgentEventType, DEFAULT_AGENT_ID, Turn } from './turn.js';
+import { ChatSession } from './chatSession.js';
+import { chatSessionPorts } from './chatSessionPorts.js';
+import { createAgentRuntimeState } from '@vybestack/llxprt-code-core/runtime/AgentRuntimeState.js';
+import { createAgentRuntimeContext } from '@vybestack/llxprt-code-core/runtime/createAgentRuntimeContext.js';
+import { createProviderRuntimeContext } from '@vybestack/llxprt-code-core/runtime/providerRuntimeContext.js';
+import { createProviderAdapterFromManager } from '@vybestack/llxprt-code-core/runtime/runtimeAdapters.js';
+import type { RuntimeProvider } from '@vybestack/llxprt-code-core/runtime/contracts/RuntimeProvider.js';
+import type { RuntimeGenerateChatOptions } from '@vybestack/llxprt-code-core/runtime/contracts/RuntimeProviderChat.js';
+import { HistoryService } from '@vybestack/llxprt-code-core/services/history/HistoryService.js';
+import type { IContent } from '@vybestack/llxprt-code-core/services/history/IContent.js';
+import { TestRuntimeProviderManager } from '../test-utils/runtimeProviderManager.js';
 import type { Config } from '@vybestack/llxprt-code-core/config/config.js';
 import type { DebugLogger } from '@vybestack/llxprt-code-core/debug/index.js';
 import type { ComplexityAnalyzer } from '@vybestack/llxprt-code-core/services/complexity-analyzer.js';
 import { LoopDetectionService } from '@vybestack/llxprt-code-core/services/loopDetectionService.js';
 import { TodoContinuationService } from './TodoContinuationService.js';
 import { TodoReminderService } from '@vybestack/llxprt-code-core/services/todo-reminder-service.js';
-import type { Todo } from '@vybestack/llxprt-code-tools';
-
-const realTurnJsModule = { ...(await import('./turn.js')) };
-const realLlxprtCodeToolsModule = {
-  ...(await import('@vybestack/llxprt-code-tools')),
-};
-const mockTurnRun = vi.fn();
-
-void vi.mock('./turn.js', () => {
-  const actual = realTurnJsModule;
-  class MockTurn {
-    pendingToolCalls: unknown[] = [];
-    run = mockTurnRun;
-  }
-  return {
-    ...actual,
-    Turn: MockTurn as unknown as typeof actual.Turn,
-  };
-});
-
-void vi.mock('@vybestack/llxprt-code-tools', () => {
-  const actual = realLlxprtCodeToolsModule;
-  const fakeStore = () => ({
-    readTodos: vi.fn().mockResolvedValue([]),
-    readPausedState: vi.fn().mockResolvedValue(false),
-    writePausedState: vi.fn().mockResolvedValue(undefined),
-  });
-  return {
-    ...actual,
-    LocalTodoStore: vi.fn().mockImplementation(fakeStore),
-  };
-});
+import { LocalTodoStore, type Todo } from '@vybestack/llxprt-code-tools';
 
 import {
   MessageStreamOrchestrator,
   type MessageStreamDeps,
 } from './MessageStreamOrchestrator.js';
+
+const SESSION_ID = 'test-session';
+
+function createTodoDataDir(): string {
+  const dataDir = mkdtempSync(join(tmpdir(), 'llxprt-checkpoint-todos-'));
+  onTestFinished(() => rm(dataDir, { recursive: true, force: true }));
+  return dataDir;
+}
 
 // --- scripted event constructors ---
 
@@ -159,7 +150,7 @@ function makeLoopConfig(
       getCurrentProfileName: () => null,
       get: () => undefined,
     }),
-    getSessionId: () => 'test-session',
+    getSessionId: () => SESSION_ID,
   } as unknown as Config;
 }
 
@@ -189,17 +180,18 @@ function makeRealLoopDetector(
   );
 }
 
-function makeRealTodoContinuationService(): TodoContinuationService {
+function makeRealTodoContinuationService(
+  dataDir = createTodoDataDir(),
+): TodoContinuationService {
   return new TodoContinuationService({
     config: makeLoopConfig(50),
     todoReminderService: new TodoReminderService(),
     complexitySuggestionCooldown: 300000,
-    todoDataDirResolver: () => '/mock/data/dir',
+    todoDataDirResolver: () => dataDir,
   });
 }
 
 interface HarnessOptions {
-  streams: ReadonlyArray<readonly ServerAgentStreamEvent[]>;
   loopDetector?: LoopDetectionService;
   todoContinuationService?: TodoContinuationService;
   complexity?: {
@@ -210,47 +202,46 @@ interface HarnessOptions {
 
 interface Harness {
   orchestrator: MessageStreamOrchestrator;
-  deps: MessageStreamDeps;
   afterAgentTexts: string[];
-  loopDetector: LoopDetectionService;
-  todoContinuationService: TodoContinuationService;
 }
 
-function buildHarness(options: HarnessOptions): Harness {
-  const afterAgentTexts: string[] = [];
+function buildHarness(
+  options: HarnessOptions & {
+    streams: ReadonlyArray<readonly ServerAgentStreamEvent[]>;
+  },
+): Harness {
   const mockChat = {
     addHistory: vi.fn(),
     getHistory: vi.fn().mockReturnValue([]),
     getContextLimit: vi.fn().mockReturnValue(1_000_000),
   };
-
-  const config = makeLoopConfig(50);
-
-  const loopDetector = options.loopDetector ?? makeRealLoopDetector(50);
-  const todoContinuationService =
-    options.todoContinuationService ?? makeRealTodoContinuationService();
-
-  // Queue of per-iteration streams. Each turn.run() call consumes one entry;
-  // if more iterations run than provided, the last stream repeats.
-  let queueIndex = 0;
-  const streams = [...options.streams];
-  mockTurnRun.mockImplementation(() => {
-    const events = streams[Math.min(queueIndex, streams.length - 1)];
-    queueIndex += 1;
+  let turnIndex = 0;
+  const run = vi.spyOn(Turn.prototype, 'run').mockImplementation(() => {
+    const events = options.streams.at(turnIndex++);
+    if (events === undefined) throw new Error('Unexpected checkpoint turn');
     return streamFrom(events);
   });
+  onTestFinished(() => run.mockRestore());
+  return buildOrchestratorHarness(mockChat as unknown as ChatSession, options);
+}
 
+function buildOrchestratorHarness(
+  chat: ChatSession,
+  options: HarnessOptions,
+): Harness {
+  const afterAgentTexts: string[] = [];
   const deps: MessageStreamDeps = {
-    config,
-    getChat: () => mockChat as unknown as ChatSession,
+    config: makeLoopConfig(50),
+    getChat: () => chat,
     logger: {
       debug: vi.fn(),
       warn: vi.fn(),
       error: vi.fn(),
       info: vi.fn(),
     } as unknown as DebugLogger,
-    loopDetector,
-    todoContinuationService,
+    loopDetector: options.loopDetector ?? makeRealLoopDetector(50),
+    todoContinuationService:
+      options.todoContinuationService ?? makeRealTodoContinuationService(),
     ideContextTracker: {
       isEnabled: () => false,
       getContextParts: vi.fn().mockReturnValue({
@@ -273,11 +264,11 @@ function buildHarness(options: HarnessOptions): Harness {
       providerName: 'openai',
       model: 'gpt-4',
     }),
-    getHistory: vi.fn().mockResolvedValue([]),
+    getHistory: () => Promise.resolve(chat.getHistory()),
     getSessionTurnCount: vi.fn().mockReturnValue(1),
     incrementSessionTurnCount: vi.fn(),
     lazyInitialize: vi.fn().mockResolvedValue(undefined),
-    startChat: vi.fn().mockResolvedValue(mockChat),
+    startChat: () => Promise.resolve(chat),
     getPreviousHistory: vi.fn().mockReturnValue(undefined),
     setChat: vi.fn(),
     hasChat: vi.fn().mockReturnValue(true),
@@ -304,19 +295,17 @@ function buildHarness(options: HarnessOptions): Harness {
 
   return {
     orchestrator: new MessageStreamOrchestrator(deps),
-    deps,
     afterAgentTexts,
-    loopDetector,
-    todoContinuationService,
   };
 }
 
 async function drain(
   orchestrator: MessageStreamOrchestrator,
+  request: AgentMessageInput = [{ text: 'hi' }],
 ): Promise<ServerAgentStreamEvent[]> {
   const events: ServerAgentStreamEvent[] = [];
   for await (const event of orchestrator.execute(
-    [{ text: 'hi' }] as AgentMessageInput,
+    request,
     new AbortController().signal,
     'prompt-1',
     1,
@@ -337,10 +326,6 @@ const VISIBLE = (
 });
 
 describe('MessageStreamOrchestrator — attempt checkpoint rollback (issue #3048 review)', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
   // ----- Finding 2: loop detection transactional rollback -----
 
   describe('loop detection rollback (finding 2)', () => {
@@ -767,3 +752,176 @@ function createFixtureSettings(
   for (const [key, value] of Object.entries(values)) settings.set(key, value);
   return settings;
 }
+
+// The provider sees the full conversation, including prior requests. Inspect
+// the new human input separately from the history retained by the real chat.
+function humanText(contents: readonly IContent[]): string[] {
+  return contents.flatMap((item) =>
+    item.speaker === 'human'
+      ? item.blocks.flatMap((block) =>
+          block.type === 'text' ? [block.text] : [],
+        )
+      : [],
+  );
+}
+
+function createProviderBackedChat(provider: RuntimeProvider): ChatSession {
+  const manager = new TestRuntimeProviderManager();
+  manager.registerProvider(provider);
+  const state = createAgentRuntimeState({
+    runtimeId: 'todo-continuation-test',
+    sessionId: SESSION_ID,
+    provider: provider.name,
+    model: 'gpt-4',
+  });
+  const policy = createSessionPolicyFixture(undefined, state.runtimeId);
+  const runtime = createAgentRuntimeContext({
+    state,
+    history: new HistoryService(),
+    settings: policy.readRuntimeSettings(),
+    prepareProviderInvocation: policy.prepareProviderInvocation,
+    provider: createProviderAdapterFromManager(manager),
+    providerRuntime: createProviderRuntimeContext({
+      runtimeId: state.runtimeId,
+    }),
+    telemetry: {
+      logApiRequest: () => {},
+      logApiResponse: () => {},
+      logApiError: () => {},
+    },
+    tools: { listToolNames: () => [], getToolMetadata: () => undefined },
+  });
+  return new ChatSession(
+    chatSessionPorts(runtime),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {
+      generateContent: vi.fn(),
+      generateContentStream: vi.fn(),
+      countTokens: vi.fn(),
+      embedContent: vi.fn(),
+    },
+  );
+}
+
+function queueEscalatedReminder(service: TodoContinuationService): void {
+  // Turn streams don't emit tool results; feed activity through the service's
+  // public input to put a reminder in flight without stubbing its policy.
+  for (let index = 0; index < 5; index += 1) {
+    service.recordModelActivity({
+      type: AgentEventType.ToolCallResponse,
+      value: {
+        callId: `tool-result-${index}`,
+        responseParts: [],
+        resultDisplay: undefined,
+        error: undefined,
+        errorType: undefined,
+      },
+    });
+  }
+}
+
+const ORIGINAL_PROMPT = 'Distinctive original user request';
+const COMPLEXITY_SUFFIX = 'Use TODO List to organize this effort.';
+const ESCALATED_REMINDER = 'You still have unfinished todos';
+
+describe('MessageStreamOrchestrator TODO continuation requests (issue #4147)', () => {
+  it.each([
+    {
+      name: 'ordinary continuation',
+      queued: false,
+      pauseBeforeDispatch: false,
+      expected: 'Update the active todo',
+    },
+    {
+      name: 'queued escalated reminder',
+      queued: true,
+      pauseBeforeDispatch: false,
+      expected: ESCALATED_REMINDER,
+    },
+    {
+      name: 'queued reminder that clears before dispatch',
+      queued: true,
+      pauseBeforeDispatch: true,
+      expected: 'Continue and take the next concrete action now.',
+    },
+  ])(
+    'sends fresh input for $name',
+    async ({ queued, pauseBeforeDispatch, expected }) => {
+      const dataDir = createTodoDataDir();
+      const store = new LocalTodoStore(
+        SESSION_ID,
+        { dataDir },
+        DEFAULT_AGENT_ID,
+      );
+      const activeTodo: Todo = {
+        id: 'todo-1',
+        content: 'Finish the active task',
+        status: 'in_progress',
+      };
+      await store.writeTodos([activeTodo]);
+
+      const service = makeRealTodoContinuationService(dataDir);
+      service.updateTodoToolAvailabilityFromDeclarations([
+        { name: 'todo_write' },
+        { name: 'todo_read' },
+      ]);
+      const requestTexts: string[] = [];
+      const chat = createProviderBackedChat({
+        name: 'openai',
+        getModels: () => Promise.resolve([]),
+        async *generateChatCompletion(
+          input: RuntimeGenerateChatOptions | IContent[],
+        ): AsyncIterableIterator<IContent> {
+          const contents = Array.isArray(input) ? input : input.contents;
+          requestTexts.push(humanText(contents.slice(-1)).join('\n'));
+          if (requestTexts.length === 1) {
+            if (queued) queueEscalatedReminder(service);
+            if (pauseBeforeDispatch) await store.writePausedState(true);
+          } else if (requestTexts.length === 2) {
+            // The second request has reached the provider. Settle the task
+            // before that reply finishes, so a third turn isn't warranted.
+            await store.writeTodos([{ ...activeTodo, status: 'completed' }]);
+          } else {
+            throw new Error('Unexpected third provider request');
+          }
+          yield {
+            speaker: 'ai',
+            blocks: [{ type: 'text', text: 'Checked the task list.' }],
+            metadata: { finishReason: 'stop' },
+          };
+        },
+      });
+      try {
+        const { orchestrator } = buildOrchestratorHarness(chat, {
+          todoContinuationService: service,
+          complexity: { isComplex: true, shouldSuggestTodos: true },
+        });
+        await drain(orchestrator, [{ type: 'text', text: ORIGINAL_PROMPT }]);
+
+        expect(requestTexts).toHaveLength(2);
+        const [initial, continuation] = requestTexts;
+        expect(initial).toContain(ORIGINAL_PROMPT);
+        expect(initial).toContain(COMPLEXITY_SUFFIX);
+        expect(continuation).toContain(expected);
+        expect(continuation).not.toContain(ORIGINAL_PROMPT);
+        expect(continuation).not.toContain(COMPLEXITY_SUFFIX);
+        expect(continuation.includes(ESCALATED_REMINDER)).toBe(
+          queued && !pauseBeforeDispatch,
+        );
+        expect(
+          humanText(chat.getHistory()).filter((text) =>
+            text.includes(ORIGINAL_PROMPT),
+          ),
+        ).toHaveLength(1);
+      } finally {
+        chat.dispose();
+      }
+    },
+  );
+});
