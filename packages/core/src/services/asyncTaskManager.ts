@@ -323,13 +323,16 @@ export class AsyncTaskManager {
   }
 
   /**
+   * Every terminal transition (completed, failed, or cancelled) that has not
+   * yet been acknowledged by a delivered notice. Cancelled tasks are included
+   * so a cancellation can never end silently: the model promised to be told
+   * when an async task ends, and a cancelled task with no notice is exactly
+   * the missing-completion-notification bug.
    * @pseudocode lines 223-228
    */
   getPendingNotifications(): AsyncTaskInfo[] {
     return Array.from(this.tasks.values()).filter(
-      (t) =>
-        (t.status === 'completed' || t.status === 'failed') &&
-        t.notifiedAt === undefined,
+      (t) => t.status !== 'running' && t.notifiedAt === undefined,
     );
   }
 
@@ -360,7 +363,10 @@ export class AsyncTaskManager {
     let remaining = terminalTasks.length;
     for (const task of terminalTasks) {
       if (remaining <= historyLimit) break;
-      if (task.status === 'cancelled' || task.notifiedAt !== undefined) {
+      // Only acknowledged rows are evictable. An unnotified terminal row is
+      // an unread completion notice — including a cancellation — and deleting
+      // it would silently swallow the notification the parent never received.
+      if (task.notifiedAt !== undefined) {
         this.tasks.delete(task.id);
         remaining--;
       }

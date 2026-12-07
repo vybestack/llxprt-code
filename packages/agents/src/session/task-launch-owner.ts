@@ -122,6 +122,12 @@ export class TaskLaunchOwner {
     });
   }
 
+  onTaskCancelled(listener: (task: AsyncTaskInfo) => void): () => void {
+    return this.manager.onTaskCancelled((task) => {
+      if (this.ids.has(task.id)) listener(task);
+    });
+  }
+
   start(
     body: (
       launch: TaskLaunch,

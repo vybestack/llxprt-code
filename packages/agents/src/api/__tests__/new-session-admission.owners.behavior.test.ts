@@ -206,7 +206,7 @@ describe('new-session admission over the task and shell owners', () => {
     });
   }
 
-  it('keeps cancelled task cleanup owned even when its history is evicted', async () => {
+  it('retains unacknowledged cancellation notices past the history limit until delivered', async () => {
     const { tasks, startNewSession, sessions, close } = openAdmission();
     const release = deferred<void>();
     try {
@@ -232,7 +232,18 @@ describe('new-session admission over the task and shell owners', () => {
         });
         tasks.manager.cancelTask(`history-${i}`);
       }
-      expect(tasks.getTask('disposing-child')).toBeUndefined();
+      // Unacknowledged terminal rows are unread notices and are never
+      // evicted, so the owned cancellation stays queryable. The owner's
+      // pending view exposes it (the other four are raw-manager fixtures
+      // with no launch record) — previously the owned row was dropped past
+      // the history limit entirely.
+      expect(tasks.getTask('disposing-child')).toBeDefined();
+      expect(
+        tasks.getPendingNotifications().map((task) => task.id),
+      ).toStrictEqual(['disposing-child']);
+      // Acknowledge while the child's cleanup is still held: admission must
+      // still block on the in-flight cleanup, not only on the notice.
+      tasks.markNotified('disposing-child');
       await expect(startNewSession()).rejects.toThrow('cleanup');
       release.resolve();
       await tasks.join();
