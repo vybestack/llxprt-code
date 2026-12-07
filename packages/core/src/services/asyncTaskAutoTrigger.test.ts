@@ -92,6 +92,49 @@ describe('AsyncTaskAutoTrigger', () => {
 
     /**
      * @requirement REQ-ASYNC-010
+     * @scenario Task cancellation triggers same as completion
+     * @given Agent is idle and the subscription's startup check has passed
+     * @when Async task is cancelled (abort or /task end) AFTER startup
+     * @then triggerAgentTurn is called with a cancellation notification —
+     *       a cancelled task must never end silently (missing-notification bug).
+     *       Cancelling after startup proves the cancellation event listener
+     *       (not the startup sweep) woke the trigger.
+     */
+    it('should auto-trigger on task cancellation', async () => {
+      const triggerAgentTurn = vi.fn().mockResolvedValue(undefined);
+      const manager = new AsyncTaskManager(5);
+      const reminderService = new AsyncTaskReminderService(manager);
+
+      const autoTrigger = new AsyncTaskAutoTrigger(
+        manager,
+        reminderService,
+        () => false,
+        triggerAgentTurn,
+      );
+      autoTrigger.subscribe();
+
+      // Let the subscription's startup evaluation pass with nothing pending,
+      // so the only way a notice is delivered is the cancellation event.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(triggerAgentTurn).not.toHaveBeenCalled();
+
+      manager.registerTask({
+        id: 'task-1',
+        subagentName: 'researcher',
+        goalPrompt: 'Research',
+        abortController: new AbortController(),
+      });
+      manager.cancelTask('task-1');
+
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      expect(triggerAgentTurn).toHaveBeenCalled();
+      expect(triggerAgentTurn.mock.calls[0][0]).toContain('task-1');
+      expect(manager.getTask('task-1')?.notifiedAt).toBeDefined();
+    });
+
+    /**
+     * @requirement REQ-ASYNC-010
      * @scenario Task failure triggers same as completion
      * @given Agent is idle
      * @when Async task fails

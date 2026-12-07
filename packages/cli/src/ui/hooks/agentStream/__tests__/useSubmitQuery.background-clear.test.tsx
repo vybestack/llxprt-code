@@ -192,6 +192,19 @@ async function finishBackgroundWork(
 ): Promise<{ readonly close: () => Promise<void> }> {
   if (outcome.startsWith('task')) {
     const task = await launchHeldNotificationTask(agent);
+    if (outcome === 'task cancelled') {
+      // Cancel through the public control while the child is held: the
+      // cancellation notice must reach the parent like any other terminal
+      // state (the missing-cancellation-notification bug).
+      const running = agent.tasks
+        .list()
+        .find((item) => item.kind === 'subagent' && item.status === 'running');
+      if (!running) throw new Error('Missing launched public task');
+      if (!(await agent.tasks.cancel(running.id)))
+        throw new Error('Task cancellation failed');
+      task.release();
+      return task;
+    }
     task.release(outcome === 'task failed');
     return task;
   }
@@ -613,6 +626,7 @@ describe('background notification queue ownership', () => {
   for (const outcome of [
     'task completed',
     'task failed',
+    'task cancelled',
     'shell completed',
     'shell failed',
     'shell cancelled',
@@ -662,6 +676,12 @@ describe('background notification queue ownership', () => {
         });
         await notices.delivered(1);
         expect(delivered).toHaveLength(1);
+        // Every terminal outcome, including a cancellation, is delivered as
+        // a notice (the missing-notification bug): the shared system-note
+        // header always arrives, and each terminal record names its state.
+        const terminalState = outcome.split(' ')[1];
+        expect(delivered[0]).toContain('Async Task');
+        expect(delivered[0]).toContain(terminalState);
         await waitForShellCleanup(agent, outcome);
         await admitNewSession(agent);
         expect(delivered).toHaveLength(1);

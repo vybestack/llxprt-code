@@ -499,7 +499,42 @@ describe('AsyncTaskManager', () => {
       expect(pending.length).toBe(0);
     });
 
-    it('should not include cancelled tasks in pending notifications', () => {
+    /**
+     * @scenario Cancelled task reaches the parent as a completion notice
+     * @given A running task is cancelled (abort or /task end)
+     * @when getPendingNotifications is read
+     * @then The cancelled task is pending exactly like completed/failed, so
+     *       the reminder pipeline can never silently swallow its terminal
+     *       state (a cancelled task that "just ends" with no notice is the
+     *       reported missing-notification bug)
+     */
+    it('should include cancelled tasks in pending notifications', () => {
+      const manager = new AsyncTaskManager(5);
+      manager.registerTask({
+        id: 'task-1',
+        subagentName: 'test',
+        goalPrompt: 'goal',
+        abortController: new AbortController(),
+      });
+      manager.registerTask({
+        id: 'task-2',
+        subagentName: 'test',
+        goalPrompt: 'goal',
+        abortController: new AbortController(),
+      });
+      manager.completeTask('task-2', {
+        emitted_vars: {},
+        terminate_reason: 'GOAL',
+      });
+      manager.cancelTask('task-1');
+
+      const pending = manager.getPendingNotifications();
+      expect(pending.length).toBe(2);
+      expect(pending.find((t) => t.id === 'task-1')).toBeDefined();
+      expect(pending.find((t) => t.id === 'task-2')).toBeDefined();
+    });
+
+    it('should drop a cancelled task from pending notifications after markNotified', () => {
       const manager = new AsyncTaskManager(5);
       manager.registerTask({
         id: 'task-1',
@@ -508,9 +543,10 @@ describe('AsyncTaskManager', () => {
         abortController: new AbortController(),
       });
       manager.cancelTask('task-1');
+      expect(manager.getPendingNotifications()).toHaveLength(1);
 
-      const pending = manager.getPendingNotifications();
-      expect(pending.length).toBe(0);
+      manager.markNotified('task-1');
+      expect(manager.getPendingNotifications()).toHaveLength(0);
     });
   });
 
