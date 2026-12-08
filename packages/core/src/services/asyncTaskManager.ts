@@ -11,7 +11,12 @@
  */
 
 import { EventEmitter } from 'node:events';
+import {
+  describeTimeoutTermination,
+  readConfiguredTimeoutSeconds,
+} from '@vybestack/llxprt-code-tools/utils/timeoutResolution.js';
 import type { OutputObject } from '../core/subagentTypes.js';
+import { DebugLogger } from '../debug/DebugLogger.js';
 
 export type AsyncTaskStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 
@@ -27,6 +32,29 @@ export interface AsyncTaskInfo {
   error?: string;
   abortController?: AbortController;
 }
+
+/** Shipped task timeout bounds, mirrored from the agents `task` tool so the
+ *  watchdog resolves the same effective deadline the launch path armed. */
+const DEFAULT_TASK_TIMEOUT_SECONDS = 900;
+const MAX_TASK_TIMEOUT_SECONDS = 1800;
+const TASK_TIMEOUT_DEFAULT_SETTING = 'task-default-timeout-seconds';
+const TASK_TIMEOUT_MAX_SETTING = 'task-max-timeout-seconds';
+
+/** The task timeout settings the manager reads to resolve a watchdog deadline. */
+export interface AsyncTaskTimeoutPolicy {
+  readonly [TASK_TIMEOUT_DEFAULT_SETTING]?: unknown;
+  readonly [TASK_TIMEOUT_MAX_SETTING]?: unknown;
+}
+
+/**
+ * Extra margin added on top of the resolved timeout before a stale running task
+ * is failed by the watchdog. The launch path aborts at the timeout and the
+ * background executor normally records the terminal state within milliseconds,
+ * so a full minute of slack only catches genuinely orphaned tasks (a lost
+ * terminal transition, a process-level failure) without racing a slow but live
+ * one.
+ */
+const STALE_TASK_GRACE_MS = 60_000;
 
 export interface RegisterTaskInput {
   id: string;
@@ -49,11 +77,80 @@ export class AsyncTaskManager {
   private readonly emitter: EventEmitter;
   private maxAsyncTasks: number;
   private pendingReservations: Map<string, PendingReservation> = new Map();
+  /** Per-task watchdog timers, keyed by task id. A running task whose terminal
+   *  transition never arrives is failed here so it can never stay `running`
+   *  forever (Class 2, #4151). */
+  private readonly watchdogs: Map<string, ReturnType<typeof setTimeout>> =
+    new Map();
+  private readonly staleLogger = new DebugLogger('llxprt:async-task');
 
-  constructor(maxAsyncTasks: number = 5) {
+  constructor(
+    maxAsyncTasks: number = 5,
+    private readonly readTimeoutPolicy: () => AsyncTaskTimeoutPolicy = () => ({}),
+  ) {
     this.maxAsyncTasks = maxAsyncTasks;
     this.emitter = new EventEmitter();
     this.emitter.setMaxListeners(50);
+  }
+
+  /**
+   * Resolve the effective timeout (seconds) the watchdog bounds a running task
+   * to, from the configured default and ceiling. Returns `undefined` when the
+   * resolved timeout is unbounded (the operator declined a ceiling), because an
+   * unbounded run arms no launch timeout and must not be failed by the
+   * watchdog. Mirrors the launch path's resolution so the watchdog deadline and
+   * the launch timeout can never drift.
+   */
+  private resolveStaleTimeoutSeconds(): number | undefined {
+    const policy = this.readTimeoutPolicy();
+    const defaultSeconds = readConfiguredTimeoutSeconds(
+      { [TASK_TIMEOUT_DEFAULT_SETTING]: policy[TASK_TIMEOUT_DEFAULT_SETTING] },
+      TASK_TIMEOUT_DEFAULT_SETTING,
+      DEFAULT_TASK_TIMEOUT_SECONDS,
+    );
+    const maxSeconds = readConfiguredTimeoutSeconds(
+      { [TASK_TIMEOUT_MAX_SETTING]: policy[TASK_TIMEOUT_MAX_SETTING] },
+      TASK_TIMEOUT_MAX_SETTING,
+      MAX_TASK_TIMEOUT_SECONDS,
+    );
+    // No requested override: the watchdog bounds the default/ceiling, the same
+    // resolution the launch path uses when no explicit timeout was asked.
+    const chosen = defaultSeconds;
+    if (maxSeconds === -1) {
+      return chosen === -1 ? undefined : chosen;
+    }
+    return chosen === -1 ? maxSeconds : Math.min(chosen, maxSeconds);
+  }
+
+  /**
+   * Resolve the effective deadline (ms) for a running task from the configured
+   * timeout bounds, plus the stale-task grace. Returns `undefined` when the
+   * resolved timeout is unbounded (the operator declined a ceiling), because an
+   * unbounded run arms no launch timeout and must not be failed by the
+   * watchdog.
+   */
+  private resolveStaleDeadlineMs(): number | undefined {
+    const seconds = this.resolveStaleTimeoutSeconds();
+    return seconds === undefined ? undefined : seconds * 1000 + STALE_TASK_GRACE_MS;
+  }
+
+  private armWatchdog(id: string): void {
+    const deadlineMs = this.resolveStaleDeadlineMs();
+    if (deadlineMs === undefined) return;
+    const timer = setTimeout(() => {
+      this.watchdogs.delete(id);
+      this.failStaleTask(id);
+    }, deadlineMs);
+    timer.unref();
+    this.watchdogs.set(id, timer);
+  }
+
+  private clearWatchdog(id: string): void {
+    const timer = this.watchdogs.get(id);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.watchdogs.delete(id);
+    }
   }
 
   /**
@@ -169,6 +266,9 @@ export class AsyncTaskManager {
     // Line 094: Store task
     this.tasks.set(input.id, task);
 
+    // Arm the stale-running watchdog so a task whose terminal transition never
+    // arrives is still failed eventually (Class 2, #4151).
+    this.armWatchdog(input.id);
     // Line 096: Return task (note: design says no event for launch)
     return task;
   }
@@ -179,6 +279,9 @@ export class AsyncTaskManager {
   completeTask(id: string, output: OutputObject): boolean {
     // Lines 104-109: Get task and validate exists
     const task = this.tasks.get(id);
+    // A terminal transition ends the watchdog's watch, whether or not this
+    // call is the one that flips the status.
+    this.clearWatchdog(id);
     if (task === undefined) {
       return false;
     }
@@ -209,6 +312,9 @@ export class AsyncTaskManager {
   failTask(id: string, error: string): boolean {
     // Lines 136-140: Get task and validate exists
     const task = this.tasks.get(id);
+    // A terminal transition ends the watchdog's watch, whether or not this
+    // call is the one that flips the status.
+    this.clearWatchdog(id);
     if (task === undefined) {
       return false;
     }
@@ -239,6 +345,9 @@ export class AsyncTaskManager {
   cancelTask(id: string): boolean {
     // Lines 162-166: Get task and validate exists
     const task = this.tasks.get(id);
+    // A terminal transition ends the watchdog's watch, whether or not this
+    // call is the one that flips the status.
+    this.clearWatchdog(id);
     if (task === undefined) {
       return false;
     }
@@ -265,6 +374,37 @@ export class AsyncTaskManager {
 
     // Line 184: Return success
     return true;
+  }
+
+  /**
+   * Fail a still-running task whose terminal transition never arrived. The
+   * watchdog reaches this only for a task that is genuinely `running`, so a
+   * normal complete/fail/cancel can never be overwritten (those clear the
+   * watchdog first). A task that ends here without a manager-emitted transition
+   * is logged, because that silent end is exactly the missing-notification
+   * failure mode (#4151 Class 2).
+   */
+  private failStaleTask(id: string): void {
+    const task = this.tasks.get(id);
+    if (task === undefined || task.status !== 'running') {
+      return;
+    }
+    this.staleLogger.warn(
+      () =>
+        `Async task '${id}' stayed running past its timeout with no terminal ` +
+        `transition; failing it so the parent is notified (#4151).`,
+    );
+    const seconds = this.resolveStaleTimeoutSeconds();
+    if (seconds === undefined) {
+      return;
+    }
+    this.failTask(
+      id,
+      describeTimeoutTermination(seconds, {
+        defaultSetting: TASK_TIMEOUT_DEFAULT_SETTING,
+        maxSetting: TASK_TIMEOUT_MAX_SETTING,
+      }),
+    );
   }
 
   /**

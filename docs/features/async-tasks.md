@@ -70,3 +70,19 @@ evictable, so history can exceed the limit while a notice is unread.
 One exception: when the agent session is disposed, notifications for tasks
 cancelled during shutdown are not delivered. The parent is gone, so there is
 nothing to notify.
+
+## Stale-task watchdog
+
+A running task is not allowed to stay `running` forever. Each task is bounded
+by the configured task timeout plus a 60-second grace margin. If a task passes
+that deadline without recording a terminal transition, the manager fails it so
+the parent agent still receives a completion notice. This covers the case
+where the launch path aborts but the terminal transition never arrives, such as
+a provider or orchestrator failure mid-run.
+
+The watchdog resolves the same timeout the launch path uses, from
+`task-default-timeout-seconds` and `task-max-timeout-seconds`. A task that
+completes, fails, or is cancelled before the deadline has its watchdog cleared,
+so a normal terminal transition is never overwritten. When the resolved timeout
+is unbounded (both settings set to -1), no watchdog is armed, because an
+unbounded run arms no launch timeout either.
