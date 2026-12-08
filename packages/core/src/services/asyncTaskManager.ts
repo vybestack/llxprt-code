@@ -131,7 +131,9 @@ export class AsyncTaskManager {
    */
   private resolveStaleDeadlineMs(): number | undefined {
     const seconds = this.resolveStaleTimeoutSeconds();
-    return seconds === undefined ? undefined : seconds * 1000 + STALE_TASK_GRACE_MS;
+    return seconds === undefined
+      ? undefined
+      : seconds * 1000 + STALE_TASK_GRACE_MS;
   }
 
   private armWatchdog(id: string): void {

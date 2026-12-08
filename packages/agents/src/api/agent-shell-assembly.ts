@@ -44,7 +44,9 @@ export function assembleTaskOwner(
   // the launch path resolves, so a task whose terminal transition never arrives
   // is still failed at the configured bound (Class 2, #4151).
   const readTimeoutPolicy = (): AsyncTaskTimeoutPolicy => ({
-    'task-default-timeout-seconds': settings.get('task-default-timeout-seconds'),
+    'task-default-timeout-seconds': settings.get(
+      'task-default-timeout-seconds',
+    ),
     'task-max-timeout-seconds': settings.get('task-max-timeout-seconds'),
   });
   return new TaskLaunchOwner(
