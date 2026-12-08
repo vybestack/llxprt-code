@@ -119,4 +119,48 @@ describe('AsyncTaskManager stale-running watchdog', () => {
     expect(manager.getTask('clamped-1')?.status).toBe('failed');
     vi.useRealTimers();
   });
+
+  it('bounds the deadline by an explicit per-task timeout above the default', () => {
+    vi.useFakeTimers();
+    // The launch path resolved 120s for this task (above the 1s policy default),
+    // so the watchdog must not cut it short at the default+grace.
+    const manager = makeManager();
+    manager.registerTask({
+      id: 'explicit-1',
+      subagentName: 'test',
+      goalPrompt: 'goal',
+      abortController: new AbortController(),
+      timeoutSeconds: 120,
+    });
+    vi.advanceTimersByTime(61_000);
+    expect(manager.getTask('explicit-1')?.status).toBe('running');
+    vi.advanceTimersByTime(58_000);
+    expect(manager.getTask('explicit-1')?.status).toBe('running');
+    vi.advanceTimersByTime(60_000);
+    expect(manager.getTask('explicit-1')?.status).toBe('running');
+    vi.advanceTimersByTime(1_000);
+    expect(manager.getTask('explicit-1')?.status).toBe('failed');
+    vi.useRealTimers();
+  });
+
+  it('captures the resolved timeout at arm time so a later settings change cannot break the callback', () => {
+    vi.useFakeTimers();
+    let policy: Record<string, unknown> = {
+      'task-default-timeout-seconds': 1,
+      'task-max-timeout-seconds': 1,
+    };
+    const manager = new AsyncTaskManager(5, () => policy);
+    manager.registerTask({
+      id: 'midrun-1',
+      subagentName: 'test',
+      goalPrompt: 'goal',
+      abortController: new AbortController(),
+    });
+    // A mid-run settings change to an invalid value (0) would make a re-reading
+    // watchdog throw; the captured 1s value must still fire cleanly.
+    policy = { 'task-default-timeout-seconds': 0 };
+    vi.advanceTimersByTime(61_000);
+    expect(manager.getTask('midrun-1')?.status).toBe('failed');
+    vi.useRealTimers();
+  });
 });

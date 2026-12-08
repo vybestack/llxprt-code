@@ -252,6 +252,7 @@ function registerLaunchedTask(
   task: TaskToolInvocationParams,
   launch: TaskLaunch,
   bookingId: string | undefined,
+  timeoutSeconds: number | undefined,
 ): void {
   manager.registerTask(
     {
@@ -259,6 +260,7 @@ function registerLaunchedTask(
       subagentName: task.subagentName,
       goalPrompt: task.goalPrompt,
       abortController: launch.controller,
+      timeoutSeconds,
     },
     bookingId,
   );
@@ -318,6 +320,7 @@ export async function setupAsyncInfrastructure(
       collaborators.normalized,
       launch,
       bookingId,
+      resolution.effectiveTimeoutSeconds,
     );
     taskRegistered = true;
     cleanupForegroundRelay();
