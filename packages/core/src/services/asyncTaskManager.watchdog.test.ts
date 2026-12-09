@@ -9,21 +9,18 @@
  * Split from asyncTaskManager.test.ts to stay under file-level max-lines.
  *
  * A task whose terminal transition never arrives must still reach a terminal
- * state, bounded by its resolved timeout plus a grace margin (Class 2, #4151).
- * The grace is 60s; these tests use a tiny configured timeout so the deadline
- * is cheap to advance past under fake timers.
+ * state, bounded by the timeout the launch path resolved for it plus a grace
+ * margin (Class 2, #4151). An explicitly unbounded launch resolves to
+ * `timeoutSeconds: undefined` and must never be failed by the watchdog. The
+ * grace is 60s; these tests use tiny per-task timeouts so the deadline is
+ * cheap to advance past under fake timers.
  */
 
 import { describe, it, expect, vi } from 'bun:test';
 import { AsyncTaskManager } from './asyncTaskManager.js';
 
-const tinyPolicy = () => ({
-  'task-default-timeout-seconds': 1,
-  'task-max-timeout-seconds': 1,
-});
-
-function makeManager(policy: () => Record<string, unknown> = tinyPolicy) {
-  return new AsyncTaskManager(5, policy);
+function makeManager() {
+  return new AsyncTaskManager(5);
 }
 
 describe('AsyncTaskManager stale-running watchdog', () => {
@@ -35,6 +32,7 @@ describe('AsyncTaskManager stale-running watchdog', () => {
       subagentName: 'test',
       goalPrompt: 'goal',
       abortController: new AbortController(),
+      timeoutSeconds: 1,
     });
     // 1s timeout + 60s grace = 61s. Before the deadline it stays running.
     vi.advanceTimersByTime(60_000);
@@ -57,6 +55,7 @@ describe('AsyncTaskManager stale-running watchdog', () => {
       subagentName: 'test',
       goalPrompt: 'goal',
       abortController: new AbortController(),
+      timeoutSeconds: 1,
     });
     manager.completeTask('fast-1', {
       emitted_vars: {},
@@ -75,6 +74,7 @@ describe('AsyncTaskManager stale-running watchdog', () => {
       subagentName: 'test',
       goalPrompt: 'goal',
       abortController: new AbortController(),
+      timeoutSeconds: 1,
     });
     manager.cancelTask('double-1');
     vi.advanceTimersByTime(120_000);
@@ -83,47 +83,38 @@ describe('AsyncTaskManager stale-running watchdog', () => {
     vi.useRealTimers();
   });
 
-  it('arms no watchdog when the resolved timeout is unbounded', () => {
+  it('arms no watchdog for an explicitly unbounded task, even far past the shipped bound', () => {
     vi.useFakeTimers();
-    const manager = makeManager(() => ({
-      'task-default-timeout-seconds': -1,
-      'task-max-timeout-seconds': -1,
-    }));
+    const manager = makeManager();
     manager.registerTask({
       id: 'unbounded-1',
       subagentName: 'test',
       goalPrompt: 'goal',
       abortController: new AbortController(),
+      timeoutSeconds: undefined,
     });
-    vi.advanceTimersByTime(10 * 60 * 1000);
+    // 16 minutes: past the shipped 900s default + 60s grace that a bounded
+    // task would hit. The task must still be running, and its eventual result
+    // must be deliverable (regression: the watchdog used to fail unbounded
+    // tasks at the policy default and discard their output).
+    vi.advanceTimersByTime(16 * 60 * 1000);
     expect(manager.getTask('unbounded-1')?.status).toBe('running');
-    vi.useRealTimers();
-  });
-
-  it('bounds the deadline to the configured ceiling', () => {
-    vi.useFakeTimers();
-    // default 3600s clamped to max 2s, plus 60s grace = 62s.
-    const manager = makeManager(() => ({
-      'task-default-timeout-seconds': 3600,
-      'task-max-timeout-seconds': 2,
-    }));
-    manager.registerTask({
-      id: 'clamped-1',
-      subagentName: 'test',
-      goalPrompt: 'goal',
-      abortController: new AbortController(),
+    manager.completeTask('unbounded-1', {
+      emitted_vars: { result: 'late but real' },
+      terminate_reason: 'GOAL',
     });
-    vi.advanceTimersByTime(61_000);
-    expect(manager.getTask('clamped-1')?.status).toBe('running');
-    vi.advanceTimersByTime(2_000);
-    expect(manager.getTask('clamped-1')?.status).toBe('failed');
+    expect(manager.getTask('unbounded-1')?.status).toBe('completed');
+    expect(manager.getTask('unbounded-1')?.output).toStrictEqual({
+      emitted_vars: { result: 'late but real' },
+      terminate_reason: 'GOAL',
+    });
     vi.useRealTimers();
   });
 
-  it('bounds the deadline by an explicit per-task timeout above the default', () => {
+  it('bounds the deadline by the per-task resolved timeout above the shipped default', () => {
     vi.useFakeTimers();
-    // The launch path resolved 120s for this task (above the 1s policy default),
-    // so the watchdog must not cut it short at the default+grace.
+    // The launch path resolved 120s for this task (above the shipped 900s
+    // default fallback), so the watchdog must use the resolved value.
     const manager = makeManager();
     manager.registerTask({
       id: 'explicit-1',
@@ -143,24 +134,21 @@ describe('AsyncTaskManager stale-running watchdog', () => {
     vi.useRealTimers();
   });
 
-  it('captures the resolved timeout at arm time so a later settings change cannot break the callback', () => {
+  it('falls back to the shipped bound when the registration omits timeoutSeconds entirely', () => {
     vi.useFakeTimers();
-    let policy: Record<string, unknown> = {
-      'task-default-timeout-seconds': 1,
-      'task-max-timeout-seconds': 1,
-    };
-    const manager = new AsyncTaskManager(5, () => policy);
+    const manager = makeManager();
     manager.registerTask({
-      id: 'midrun-1',
+      id: 'legacy-1',
       subagentName: 'test',
       goalPrompt: 'goal',
       abortController: new AbortController(),
     });
-    // A mid-run settings change to an invalid value (0) would make a re-reading
-    // watchdog throw; the captured 1s value must still fire cleanly.
-    policy = { 'task-default-timeout-seconds': 0 };
-    vi.advanceTimersByTime(61_000);
-    expect(manager.getTask('midrun-1')?.status).toBe('failed');
+    // Legacy callers never resolved a timeout; the shipped 900s default +
+    // 60s grace still bounds them so they reach a terminal state.
+    vi.advanceTimersByTime(900_000 + 59_000);
+    expect(manager.getTask('legacy-1')?.status).toBe('running');
+    vi.advanceTimersByTime(2_000);
+    expect(manager.getTask('legacy-1')?.status).toBe('failed');
     vi.useRealTimers();
   });
 });
