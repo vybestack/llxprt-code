@@ -15,10 +15,14 @@
  */
 
 import type OpenAI from 'openai';
+import type { ToolFormat } from '@vybestack/llxprt-code-tools/IToolFormatter.js';
 import { type NormalizedGenerateChatOptions } from '../BaseProvider.js';
 import { type DebugLogger } from '@vybestack/llxprt-code-core/debug/index.js';
 import { convertToolsToOpenAI, type OpenAITool } from './schemaConverter.js';
-import { resolveToolFormat } from '../utils/toolFormatDetection.js';
+import {
+  getToolFormatOverride,
+  resolveToolFormat,
+} from '../utils/toolFormatDetection.js';
 import { buildMessagesWithReasoning } from './OpenAIRequestBuilder.js';
 import { extractModelParamsFromOptions } from './OpenAIClientFactory.js';
 import { sanitizePromptCacheKey } from '../openai-responses/sanitizePromptCacheKey.js';
@@ -36,7 +40,8 @@ import {
 
 export interface RequestContext {
   model: string;
-  detectedFormat: string;
+  detectedFormat: ToolFormat;
+  explicitOpenAIToolFormat: boolean;
   formattedTools: OpenAITool[] | undefined;
   streamingEnabled: boolean;
   requestBody: OpenAI.Chat.ChatCompletionCreateParams;
@@ -212,7 +217,8 @@ function sanitizeOverridesCacheKey(
 }
 
 interface OpenAIMessagePayload {
-  readonly detectedFormat: string;
+  readonly detectedFormat: ToolFormat;
+  readonly explicitOpenAIToolFormat: boolean;
   readonly formattedTools: OpenAITool[] | undefined;
   readonly messagesWithSystem: OpenAI.Chat.ChatCompletionMessageParam[];
 }
@@ -224,14 +230,22 @@ function prepareMessagePayload(
   logger: DebugLogger,
   providerName: string,
 ): OpenAIMessagePayload {
+  const toolFormatOverride =
+    options.invocation.getProviderOverrides<Record<string, unknown>>(
+      providerName,
+    )?.toolFormat;
+  const normalizedToolFormatOverride = getToolFormatOverride(
+    providerName,
+    toolFormatOverride,
+    logger,
+  );
   const detectedFormat = resolveToolFormat(
     model,
     providerName,
-    options.invocation.getProviderOverrides<Record<string, unknown>>(
-      providerName,
-    )?.toolFormat,
+    normalizedToolFormatOverride,
     logger,
   );
+  const explicitOpenAIToolFormat = normalizedToolFormatOverride === 'openai';
   logger.debug(
     () =>
       `[OpenAIProvider] Using tool format '${detectedFormat}' for model '${model}'`,
@@ -245,6 +259,7 @@ function prepareMessagePayload(
   );
   return {
     detectedFormat,
+    explicitOpenAIToolFormat,
     formattedTools: convertAndGuardTools(
       options.tools,
       model,
@@ -273,14 +288,18 @@ export async function prepareRequest(
   const model = options.resolved.model || defaultModel;
   const ephemeralSettings = readInvocationRecord(options.invocation.ephemerals);
   const resolvedProviderName = providerName ?? 'openai';
-  const { detectedFormat, formattedTools, messagesWithSystem } =
-    prepareMessagePayload(
-      options,
-      model,
-      parseOutputLimits(options.invocation.ephemerals),
-      logger,
-      resolvedProviderName,
-    );
+  const {
+    detectedFormat,
+    explicitOpenAIToolFormat,
+    formattedTools,
+    messagesWithSystem,
+  } = prepareMessagePayload(
+    options,
+    model,
+    parseOutputLimits(options.invocation.ephemerals),
+    logger,
+    resolvedProviderName,
+  );
   const streamingEnabled = ephemeralSettings['streaming'] !== 'disabled';
 
   // Build request
@@ -314,6 +333,7 @@ export async function prepareRequest(
   return {
     model,
     detectedFormat,
+    explicitOpenAIToolFormat,
     formattedTools,
     streamingEnabled,
     requestBody,

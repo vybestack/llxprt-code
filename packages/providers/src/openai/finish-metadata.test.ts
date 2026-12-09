@@ -30,6 +30,7 @@ function dependencies(): NonStreamHandlerDeps & {
     textToolParser: new GemmaToolCallParser(),
     logger: new DebugLogger('llxprt:test:finish-metadata'),
     getBaseURL: () => undefined,
+    explicitOpenAIToolFormat: false,
   };
 }
 

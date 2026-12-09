@@ -15,11 +15,13 @@
  * instead of repeating a hard-coded default.
  */
 
-import { exec } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { devNull } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { FatalSandboxError } from '@vybestack/llxprt-code-core';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 /** Endpoint used when no proxy environment variable configures one. */
 export const DEFAULT_SANDBOX_PROXY_URL = 'http://localhost:8877';
@@ -30,13 +32,6 @@ const PROXY_URL_ENV_KEYS = [
   'HTTP_PROXY',
   'http_proxy',
 ] as const;
-
-/**
- * Carries the endpoint into the readiness shell through the environment
- * rather than the command string, so a configured URL is never interpolated
- * into nested shell quoting.
- */
-const PROXY_READY_URL_ENV = 'LLXPRT_SANDBOX_PROXY_READY_URL';
 
 export function resolveSandboxProxyUrl(env: NodeJS.ProcessEnv): string {
   const configured = PROXY_URL_ENV_KEYS.map((key) => env[key]).find(
@@ -63,7 +58,7 @@ export function resolveSandboxProxyPort(proxyUrl: string): number {
     parsed = new URL(proxyUrl);
   } catch {
     throw new FatalSandboxError(
-      `Sandbox proxy endpoint '${proxyUrl}' is not a valid URL. Set ` +
+      `Sandbox proxy endpoint is not a valid URL. Set ` +
         `HTTPS_PROXY or HTTP_PROXY to an absolute URL such as ` +
         `${DEFAULT_SANDBOX_PROXY_URL}.`,
     );
@@ -72,7 +67,7 @@ export function resolveSandboxProxyPort(proxyUrl: string): number {
   const schemePort = schemeDefaultPort(parsed.protocol);
   if (schemePort === undefined) {
     throw new FatalSandboxError(
-      `Sandbox proxy endpoint '${proxyUrl}' has no port and its scheme ` +
+      `Sandbox proxy endpoint has no port and its scheme ` +
         `'${parsed.protocol}' has no default port. Set HTTPS_PROXY or ` +
         `HTTP_PROXY to an absolute URL such as ${DEFAULT_SANDBOX_PROXY_URL}.`,
     );
@@ -80,21 +75,51 @@ export function resolveSandboxProxyPort(proxyUrl: string): number {
   return schemePort;
 }
 
-/**
- * Polls the configured proxy endpoint until it answers or the timeout
- * elapses. Rejects with the underlying process failure; callers classify it
- * together with whatever they must release.
- */
+const PROXY_READY_POLL_INTERVAL_MS = 250;
+
+async function probeProxyEndpoint(
+  proxyUrl: string,
+  timeoutMs: number,
+): Promise<boolean> {
+  try {
+    await execFileAsync('curl', ['-s', '--output', devNull, '--', proxyUrl], {
+      timeout: timeoutMs,
+      killSignal: 'SIGKILL',
+    });
+    return true;
+  } catch (error) {
+    if (error instanceof Error) {
+      const curlFailed = 'code' in error && typeof error.code === 'number';
+      const probeExpired = 'killed' in error && error.killed === true;
+      if (curlFailed || probeExpired) {
+        return false;
+      }
+    }
+    throw new Error('Sandbox proxy readiness probe could not run curl');
+  }
+}
+
 export async function awaitSandboxProxyReady(
   proxyUrl: string,
   timeoutMs: number,
 ): Promise<void> {
-  await execAsync(
-    `timeout ${Math.floor(timeoutMs / 1000)} bash -c ` +
-      `'until curl -s "$${PROXY_READY_URL_ENV}"; do sleep 0.25; done'`,
-    {
-      timeout: timeoutMs + 5000,
-      env: { ...process.env, [PROXY_READY_URL_ENV]: proxyUrl },
-    },
+  const deadline = performance.now() + timeoutMs;
+  for (;;) {
+    const remainingMs = Math.floor(deadline - performance.now());
+    if (!(remainingMs > 0)) break;
+    if (
+      (await probeProxyEndpoint(proxyUrl, remainingMs)) &&
+      performance.now() < deadline
+    ) {
+      return;
+    }
+    const retryDelayMs = Math.min(
+      PROXY_READY_POLL_INTERVAL_MS,
+      Math.floor(deadline - performance.now()),
+    );
+    if (retryDelayMs > 0) await delay(retryDelayMs);
+  }
+  throw new Error(
+    `Sandbox proxy endpoint did not become ready within ${timeoutMs}ms`,
   );
 }

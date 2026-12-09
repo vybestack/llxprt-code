@@ -114,6 +114,9 @@ export function stripTrailingOpenJsonArgs(content: string): string {
     if (isOpenJsonToolCallFragment(content, markerIdx)) {
       return content.substring(0, markerIdx);
     }
+    if (markerIdx === 0) {
+      break;
+    }
     markerIdx = content.lastIndexOf('{', markerIdx - 1);
   }
   return content;
