@@ -189,7 +189,7 @@ describe('interactive Agent owner AppWrapper', () => {
           </TodoProvider>
         </SessionStatsProvider>
       </ScrollProvider>,
-      { settings },
+      { settings, terminal: { transcriptViewMode: 'all' } },
     );
     try {
       await waitFor(() =>
@@ -301,7 +301,7 @@ describe('interactive Agent owner AppWrapper', () => {
           recordingOwner: 'agent',
         }).createAppProps()}
       />,
-      { settings },
+      { settings, terminal: { transcriptViewMode: 'all' } },
     );
     expect(view.lastFrame()).toBeDefined();
     const recordingPath = agent.session.getRecording().path;

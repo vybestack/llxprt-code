@@ -26,6 +26,7 @@ import { createTurnStore } from '../stores/turn/turnStore.js';
 import { SettingsProfileProvider } from '../stores/settings/SettingsContext.js';
 import { createSettingsProfileStore } from '../stores/settings/settingsStore.js';
 import { VimModeProvider } from '../contexts/VimModeContext.js';
+import { MouseProvider } from '../contexts/MouseContext.js';
 import {
   createDialogStore,
   DIALOG_PRIORITY,
@@ -274,9 +275,11 @@ async function renderDefaultAppLayout({
     <SettingsProfileProvider store={createSettingsProfileStore()}>
       <VimModeProvider settings={settings as never}>
         <TerminalProvider store={terminalStore}>
-          <TurnProvider store={createTurnStore()}>
-            <DialogProvider store={store}>{inner}</DialogProvider>
-          </TurnProvider>
+          <MouseProvider mouseEventsEnabled={false}>
+            <TurnProvider store={createTurnStore()}>
+              <DialogProvider store={store}>{inner}</DialogProvider>
+            </TurnProvider>
+          </MouseProvider>
         </TerminalProvider>
       </VimModeProvider>
     </SettingsProfileProvider>,
