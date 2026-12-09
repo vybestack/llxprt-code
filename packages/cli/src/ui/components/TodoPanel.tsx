@@ -13,6 +13,17 @@ import type { Todo as CoreTodo, Subtask } from '@vybestack/llxprt-code-core';
 import { truncateEnd } from '../utils/responsive.js';
 import { useTerminalSize } from '../hooks/useTerminalSize.js';
 import { getBorderStyle } from '../contexts/UnicodeRenderingContext.js';
+import { Command, getDefaultKeyBindingHint } from '../../config/keyBindings.js';
+
+// getDefaultKeyBindingHint joins raw parts with '+', producing lowercase key
+// names (e.g. "Ctrl+h"). Uppercase the key segment so the on-screen hint reads
+// "Ctrl+H", matching the queued-messages panel's documented style.
+const TODO_TOGGLE_KEY_HINT = getDefaultKeyBindingHint(
+  Command.TOGGLE_TODO_DIALOG,
+).replace(
+  /([+])(.)$/,
+  (_, sep: string, key: string) => sep + key.toUpperCase(),
+);
 
 interface Todo extends CoreTodo {
   subtasks?: Subtask[];
@@ -165,7 +176,10 @@ const CollapsedTodoPanel: React.FC<CollapsedTodoPanelProps> = ({
             </Text>
           </>
         )}
-        <Text color={SemanticColors.text.secondary}> • Ctrl+Q to expand</Text>
+        <Text color={SemanticColors.text.secondary}>
+          {' '}
+          • {TODO_TOGGLE_KEY_HINT} to expand
+        </Text>
       </Box>
     </Box>
   );
@@ -194,7 +208,10 @@ const ExpandedTodoPanel: React.FC<ExpandedTodoPanelProps> = ({
       <Text color={SemanticColors.text.accent} bold>
         Todo Progress
       </Text>
-      <Text color={SemanticColors.text.secondary}> • Ctrl+Q to minimize</Text>
+      <Text color={SemanticColors.text.secondary}>
+        {' '}
+        • {TODO_TOGGLE_KEY_HINT} to minimize
+      </Text>
     </Box>,
   ];
 

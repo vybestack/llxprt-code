@@ -74,6 +74,10 @@ function useTerminalDisplayState(terminalStore: TerminalStore) {
     terminalStore.store,
     (s) => s.activeShellPtyId,
   );
+  const transcriptViewMode = useStoreSelector(
+    terminalStore.store,
+    (s) => s.transcriptViewMode,
+  );
   return {
     constrainHeight,
     showErrorDetails,
@@ -84,6 +88,7 @@ function useTerminalDisplayState(terminalStore: TerminalStore) {
     isTodoPanelCollapsed,
     isQueuedMessagesPanelCollapsed,
     activeShellPtyId,
+    transcriptViewMode,
   };
 }
 
@@ -129,6 +134,8 @@ export function useInputKeybindings(p: InputKeybindingsParams) {
         commands.setIsQueuedMessagesPanelCollapsed,
       constrainHeight: display.constrainHeight,
       setConstrainHeight: commands.setConstrainHeight,
+      transcriptViewMode: display.transcriptViewMode,
+      toggleTranscriptViewMode: commands.toggleTranscriptViewMode,
       refreshStatic,
       addItem,
       handleSlashCommand,

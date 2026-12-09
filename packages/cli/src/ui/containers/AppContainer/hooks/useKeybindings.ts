@@ -18,6 +18,7 @@ import { MessageType } from '../../../types.js';
 import type { IdeContext } from '@vybestack/llxprt-code-core';
 import { ShellExecutionService } from '@vybestack/llxprt-code-core';
 import { DebugLogger } from '@vybestack/llxprt-code-telemetry';
+import type { TranscriptViewMode } from '../../../stores/terminal/terminalStore.js';
 
 const debug = new DebugLogger('llxprt:ui:keybindings');
 
@@ -53,6 +54,8 @@ export interface DisplayKeybindingDeps {
   setIsQueuedMessagesPanelCollapsed: (v: boolean) => void;
   constrainHeight: boolean;
   setConstrainHeight: (v: boolean) => void;
+  transcriptViewMode: TranscriptViewMode;
+  toggleTranscriptViewMode: () => void;
   refreshStatic: () => void;
   addItem: (item: { type: MessageType; text: string }, ts: number) => number;
   handleSlashCommand: (cmd: string) => Promise<unknown>;
@@ -202,6 +205,11 @@ function handleDisplayKeys(
     display.setIsQueuedMessagesPanelCollapsed(
       !display.isQueuedMessagesPanelCollapsed,
     );
+    return;
+  }
+
+  if (keyMatchers[Command.TOGGLE_TRANSCRIPT_VIEW](key)) {
+    display.toggleTranscriptViewMode();
     return;
   }
 

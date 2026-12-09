@@ -41,6 +41,11 @@ import {
 } from './DefaultAppLayoutRegions.js';
 import type { HistoryItem, HistoryItemWithoutId } from '../types.js';
 import { themeManager } from '../themes/theme-manager.js';
+import { TranscriptTabs } from '../components/TranscriptTabs.js';
+import {
+  filterHistoryByViewMode,
+  filterPendingByViewMode,
+} from './transcriptFilter.js';
 
 export interface DefaultAppLayoutProps {
   readIdeMode: () => boolean;
@@ -184,6 +189,7 @@ function LayoutStructure(props: LayoutStructureProps) {
     <StreamingBoundary>
       <QuittingBoundary {...props}>
         <LayoutFrame {...props}>
+          <TranscriptTabs />
           <TranscriptRegion {...props} />
           <Box
             flexDirection="column"
@@ -207,17 +213,29 @@ const MemoizedLayoutStructure = React.memo(LayoutStructure);
 /** Owns transcript identity. Responsive rendering is delegated to its viewport. */
 function TranscriptRegion(props: DefaultAppLayoutProps) {
   const { store } = useTurnStore();
+  const terminalStore = useTerminalStore();
   const history = useStoreSelector(store, (s) => s.history);
   const pendingHistoryItems = useStoreSelector(
     store,
     (s) => s.pendingHistoryItems,
   );
   const staticKey = useStoreSelector(store, (s) => s.staticKey);
+  const transcriptViewMode = useStoreSelector(
+    terminalStore.store,
+    (s) => s.transcriptViewMode,
+  );
+
+  const filteredHistory = filterHistoryByViewMode(history, transcriptViewMode);
+  const filteredPendingItems = filterPendingByViewMode(
+    pendingHistoryItems,
+    transcriptViewMode,
+  );
+
   return (
     <TranscriptViewport
       {...props}
-      history={history}
-      pendingHistoryItems={pendingHistoryItems}
+      history={filteredHistory}
+      pendingHistoryItems={filteredPendingItems}
       staticKey={staticKey}
     />
   );

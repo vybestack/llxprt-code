@@ -217,7 +217,7 @@ describe('TodoPanel Semantic Colors', () => {
     const output = lastFrame();
     expect(output).toContain('3 tasks');
     expect(output).toContain('Active work');
-    expect(output).toContain('Ctrl+Q to expand');
+    expect(output).toContain('Ctrl+H to expand');
     expect(output).not.toContain('Todo Progress');
     expect(output).not.toContain('Done step');
     expect(output).not.toContain('Later step');
