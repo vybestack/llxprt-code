@@ -31,6 +31,7 @@ describe('createTerminalStore', () => {
       isTodoPanelCollapsed: false,
       isQueuedMessagesPanelCollapsed: false,
       showDebugProfiler: false,
+      transcriptViewMode: 'model',
       terminalBackgroundColor: undefined,
       shellModeActive: false,
       showEscapePrompt: false,
@@ -254,6 +255,30 @@ describe('createTerminalStore', () => {
       expect(store.getState()).not.toBe(before);
       expect(store.getState()).toStrictEqual(before);
     });
+  });
+});
+
+describe('transcriptViewMode', () => {
+  it('defaults to "model"', () => {
+    const { store } = createTerminalStore();
+    expect(store.getState().transcriptViewMode).toBe('model');
+  });
+
+  it('setTranscriptViewMode updates the mode', () => {
+    const { store, commands } = createTerminalStore();
+    commands.setTranscriptViewMode('all');
+    expect(store.getState().transcriptViewMode).toBe('all');
+    commands.setTranscriptViewMode('model');
+    expect(store.getState().transcriptViewMode).toBe('model');
+  });
+
+  it('toggleTranscriptViewMode flips between "model" and "all"', () => {
+    const { store, commands } = createTerminalStore();
+    expect(store.getState().transcriptViewMode).toBe('model');
+    commands.toggleTranscriptViewMode();
+    expect(store.getState().transcriptViewMode).toBe('all');
+    commands.toggleTranscriptViewMode();
+    expect(store.getState().transcriptViewMode).toBe('model');
   });
 });
 

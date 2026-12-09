@@ -109,7 +109,19 @@ import { TerminalProvider } from '../stores/terminal/TerminalContext.js';
 import { createTerminalStore } from '../stores/terminal/terminalStore.js';
 import { TurnProvider } from '../stores/turn/TurnContext.js';
 import { createTurnStore } from '../stores/turn/turnStore.js';
-import type { HistoryItem } from '../types.js';
+import { MouseProvider } from '../contexts/MouseContext.js';
+import {
+  GetEphemeralSettingProvider,
+  GetWorkspaceDirectoriesProvider,
+} from '../contexts/RuntimeContext.js';
+import { SettingsContext } from '../contexts/SettingsContext.js';
+import {
+  ToolCallStatus,
+  type HistoryItem,
+  type IndividualToolCallDisplay,
+} from '../types.js';
+import { ShellCommandDisplayProvider } from '../contexts/ShellCommandDisplayContext.js';
+import { KeypressProvider } from '../contexts/KeypressContext.js';
 import { SettingsProfileProvider } from '../stores/settings/SettingsContext.js';
 import { createSettingsProfileStore } from '../stores/settings/settingsStore.js';
 import { VimModeProvider } from '../contexts/VimModeContext.js';
@@ -125,11 +137,31 @@ const TERMINAL_HEIGHT = 24;
 /** Sentinel supplied as history-item input; never produced by a stub. */
 const HISTORY_SENTINEL = 'static-history-sentinel-2026';
 
+/** A tool call whose rendered result display carries a sentinel for assertions. */
+const TOOL_SENTINEL = 'tool-result-sentinel-2026';
+
+function createToolCall(
+  overrides: Partial<IndividualToolCallDisplay> = {},
+): IndividualToolCallDisplay {
+  return {
+    callId: 'tool-123',
+    name: 'test-tool',
+    description: 'A tool for testing',
+    resultDisplay: TOOL_SENTINEL,
+    status: ToolCallStatus.Success,
+    confirmationDetails: undefined,
+    renderOutputAsMarkdown: false,
+    ...overrides,
+  };
+}
+
 /** Inputs that select the layout branch under test. */
 interface RenderOptions {
   useAlternateBuffer: boolean;
   screenReader?: boolean;
   historyText?: string;
+  /** Transcript view mode under test; defaults to the store's 'model'. */
+  transcriptViewMode?: 'model' | 'all';
 }
 
 /** What a render exposes to assertions: frame text, geometry, and real Ink refs. */
@@ -155,6 +187,17 @@ function createConfigSource(screenReader: boolean) {
     getDebugMode: () => false,
     getEphemeralSetting: () => undefined,
     isTrustedFolder: () => true,
+    // Shell runtime surface ToolGroupMessage reads via its `config` prop
+    // (ToolGroupRuntime extends ShellSessionRuntime). ToolMessage invokes
+    // getEnableInteractiveShell unconditionally, so the fixture must supply it.
+    getShouldUseNodePtyShell: () => false,
+    getEnableInteractiveShell: () => false,
+    getPtyTerminalWidth: () => 80,
+    getPtyTerminalHeight: () => 24,
+    setPtyTerminalSize: () => {},
+    getTerminalBackground: () => undefined,
+    getShellReplacement: () => undefined,
+    getShellExecutionConfig: () => undefined,
   };
 }
 
@@ -180,6 +223,7 @@ async function renderLayout({
   useAlternateBuffer,
   screenReader = false,
   historyText,
+  transcriptViewMode,
 }: RenderOptions): Promise<RenderedLayout> {
   const mainControlsRef: { current: DOMElement | null } = { current: null };
   const rootUiRef: { current: DOMElement | null } = { current: null };
@@ -219,36 +263,40 @@ async function renderLayout({
             constrainHeight: false,
             availableTerminalHeight: TERMINAL_HEIGHT,
             isInputActive: true,
+            transcriptViewMode,
           })}
         >
-          <TurnProvider store={turnStore}>
-            <DefaultAppLayout
-              readIdeMode={() => false}
-              readIdeDiffingEnabled={() => false}
-              subscribeIdeDiffing={() => () => {}}
-              resolveIdeDiff={async () => {}}
-              readIdeWorkspaceTrust={() => undefined}
-              subscribeIdeWorkspaceTrust={() => () => {}}
-              screenReaderEnabled={uiRuntime.app.getScreenReader()}
-              disableLoadingPhrases={
-                uiRuntime.app.getAccessibility().disableLoadingPhrases === true
-              }
-              debugMode={uiRuntime.app.getDebugMode()}
-              layoutRuntime={buildLayoutRuntimeForTest(
-                configSource as never,
-                await createUiSessionOwner(),
-              )}
-              settings={settings}
-              startupWarnings={[]}
-              version={'0.0.0-test'}
-              nightly={false}
-              mainControlsRef={mainControlsRef}
-              rootUiRef={rootUiRef}
-              pendingHistoryItemRef={pendingHistoryItemRef}
-              contextFileNames={[]}
-              updateInfo={null}
-            />
-          </TurnProvider>
+          <MouseProvider mouseEventsEnabled={false}>
+            <TurnProvider store={turnStore}>
+              <DefaultAppLayout
+                readIdeMode={() => false}
+                readIdeDiffingEnabled={() => false}
+                subscribeIdeDiffing={() => () => {}}
+                resolveIdeDiff={async () => {}}
+                readIdeWorkspaceTrust={() => undefined}
+                subscribeIdeWorkspaceTrust={() => () => {}}
+                screenReaderEnabled={uiRuntime.app.getScreenReader()}
+                disableLoadingPhrases={
+                  uiRuntime.app.getAccessibility().disableLoadingPhrases ===
+                  true
+                }
+                debugMode={uiRuntime.app.getDebugMode()}
+                layoutRuntime={buildLayoutRuntimeForTest(
+                  configSource as never,
+                  await createUiSessionOwner(),
+                )}
+                settings={settings}
+                startupWarnings={[]}
+                version={'0.0.0-test'}
+                nightly={false}
+                mainControlsRef={mainControlsRef}
+                rootUiRef={rootUiRef}
+                pendingHistoryItemRef={pendingHistoryItemRef}
+                contextFileNames={[]}
+                updateInfo={null}
+              />
+            </TurnProvider>
+          </MouseProvider>
         </TerminalProvider>
       </VimModeProvider>
     </SettingsProfileProvider>,
@@ -287,6 +335,10 @@ describe('DefaultAppLayout rendering', () => {
       const { frame } = await renderLayout({
         useAlternateBuffer: false,
         historyText: HISTORY_SENTINEL,
+        // The default view mode is 'model', which filters user items out of
+        // the transcript. Opt into 'all' so this pre-existing assertion (which
+        // predates the tabbed transcript) still observes committed history.
+        transcriptViewMode: 'all',
       });
 
       expect(frame).toContain(HISTORY_SENTINEL);
@@ -320,6 +372,9 @@ describe('DefaultAppLayout rendering', () => {
       const { frame, lineCount, mainControlsRef } = await renderLayout({
         useAlternateBuffer: false,
         historyText: HISTORY_SENTINEL,
+        // Default view mode is 'model', which filters user items out; opt into
+        // 'all' so this pre-existing geometry assertion still sees real content.
+        transcriptViewMode: 'all',
       });
 
       // The sentinel guards against a degenerate render passing the
@@ -337,6 +392,228 @@ describe('DefaultAppLayout rendering', () => {
 
       expect(mainControlsRef.current).not.toBeNull();
       expect(lineCount).toBeLessThan(TERMINAL_HEIGHT);
+    });
+  });
+
+  describe('TranscriptRegion filtering', () => {
+    it('shows only gemini items in model mode', async () => {
+      setEnv('LLXPRT_CODE_SUPPRESS_STATIC_HEADER', 'true');
+
+      // Create history with mixed item types
+      const geminiItem: HistoryItem = {
+        id: 1,
+        type: 'gemini',
+        text: 'GEMINI_SENTINEL',
+      } as HistoryItem;
+
+      const toolItem: HistoryItem = {
+        id: 2,
+        type: 'tool_group',
+        tools: [createToolCall()],
+        text: 'TOOL_SENTINEL',
+      } as HistoryItem;
+
+      const turnStore = createTurnStore({
+        history: [geminiItem, toolItem],
+      });
+
+      const mainControlsRef: { current: DOMElement | null } = {
+        current: null,
+      };
+      const rootUiRef: { current: DOMElement | null } = { current: null };
+      const pendingHistoryItemRef: { current: DOMElement | null } = {
+        current: null,
+      };
+      const configSource = createConfigSource(false);
+      const settings = createSettings(false) as never;
+
+      const uiRuntime = buildUiRuntimeFromSource(
+        configSource as never,
+        await createUiSessionOwner(),
+      );
+
+      // Create store with model mode (default)
+      const terminalStore = createTerminalStore({
+        terminalWidth: 80,
+        terminalHeight: TERMINAL_HEIGHT,
+        mainAreaWidth: 80,
+        inputWidth: 80,
+        suggestionsWidth: 60,
+        isNarrow: false,
+        constrainHeight: false,
+        availableTerminalHeight: TERMINAL_HEIGHT,
+        isInputActive: true,
+        transcriptViewMode: 'model',
+      });
+
+      const rendered = render(
+        <KeypressProvider>
+          <SettingsContext.Provider value={settings}>
+            <SettingsProfileProvider store={createSettingsProfileStore()}>
+              <VimModeProvider settings={settings}>
+                <TerminalProvider store={terminalStore}>
+                  <MouseProvider mouseEventsEnabled={true}>
+                    <TurnProvider store={turnStore}>
+                      <GetEphemeralSettingProvider value={() => undefined}>
+                        <GetWorkspaceDirectoriesProvider value={() => []}>
+                          <ShellCommandDisplayProvider
+                            alwaysDisplayFullShellCommand={false}
+                          >
+                            <DefaultAppLayout
+                              readIdeMode={() => false}
+                              readIdeDiffingEnabled={() => false}
+                              subscribeIdeDiffing={() => () => {}}
+                              resolveIdeDiff={async () => {}}
+                              readIdeWorkspaceTrust={() => undefined}
+                              subscribeIdeWorkspaceTrust={() => () => {}}
+                              screenReaderEnabled={uiRuntime.app.getScreenReader()}
+                              disableLoadingPhrases={
+                                uiRuntime.app.getAccessibility()
+                                  .disableLoadingPhrases === true
+                              }
+                              debugMode={uiRuntime.app.getDebugMode()}
+                              layoutRuntime={buildLayoutRuntimeForTest(
+                                configSource as never,
+                                await createUiSessionOwner(),
+                              )}
+                              settings={settings}
+                              startupWarnings={[]}
+                              version={'0.0.0-test'}
+                              nightly={false}
+                              mainControlsRef={mainControlsRef}
+                              rootUiRef={rootUiRef}
+                              pendingHistoryItemRef={pendingHistoryItemRef}
+                              contextFileNames={[]}
+                              updateInfo={null}
+                            />
+                          </ShellCommandDisplayProvider>
+                        </GetWorkspaceDirectoriesProvider>
+                      </GetEphemeralSettingProvider>
+                    </TurnProvider>
+                  </MouseProvider>
+                </TerminalProvider>
+              </VimModeProvider>
+            </SettingsProfileProvider>
+          </SettingsContext.Provider>
+        </KeypressProvider>,
+      );
+
+      const frame = rendered.lastFrame() ?? '';
+
+      // In model mode, gemini items should be present
+      expect(frame).toContain('GEMINI_SENTINEL');
+      // In model mode, tool_group items should be filtered out
+      expect(frame).not.toContain('TOOL_SENTINEL');
+    });
+
+    it('shows all items in all mode', async () => {
+      setEnv('LLXPRT_CODE_SUPPRESS_STATIC_HEADER', 'true');
+
+      // Create history with mixed item types
+      const geminiItem: HistoryItem = {
+        id: 1,
+        type: 'gemini',
+        text: 'GEMINI_SENTINEL',
+      } as HistoryItem;
+
+      const toolItem: HistoryItem = {
+        id: 2,
+        type: 'tool_group',
+        tools: [createToolCall()],
+        text: 'TOOL_SENTINEL',
+      } as HistoryItem;
+
+      const turnStore = createTurnStore({
+        history: [geminiItem, toolItem],
+      });
+
+      const mainControlsRef: { current: DOMElement | null } = {
+        current: null,
+      };
+      const rootUiRef: { current: DOMElement | null } = { current: null };
+      const pendingHistoryItemRef: { current: DOMElement | null } = {
+        current: null,
+      };
+      const configSource = createConfigSource(false);
+      const settings = createSettings(false) as never;
+
+      const uiRuntime = buildUiRuntimeFromSource(
+        configSource as never,
+        await createUiSessionOwner(),
+      );
+
+      // Create store with all mode
+      const terminalStore = createTerminalStore({
+        terminalWidth: 80,
+        terminalHeight: TERMINAL_HEIGHT,
+        mainAreaWidth: 80,
+        inputWidth: 80,
+        suggestionsWidth: 60,
+        isNarrow: false,
+        constrainHeight: false,
+        availableTerminalHeight: TERMINAL_HEIGHT,
+        isInputActive: true,
+        transcriptViewMode: 'all',
+      });
+
+      const rendered = render(
+        <KeypressProvider>
+          <SettingsContext.Provider value={settings}>
+            <SettingsProfileProvider store={createSettingsProfileStore()}>
+              <VimModeProvider settings={settings}>
+                <TerminalProvider store={terminalStore}>
+                  <MouseProvider mouseEventsEnabled={true}>
+                    <TurnProvider store={turnStore}>
+                      <GetEphemeralSettingProvider value={() => undefined}>
+                        <GetWorkspaceDirectoriesProvider value={() => []}>
+                          <ShellCommandDisplayProvider
+                            alwaysDisplayFullShellCommand={false}
+                          >
+                            <DefaultAppLayout
+                              readIdeMode={() => false}
+                              readIdeDiffingEnabled={() => false}
+                              subscribeIdeDiffing={() => () => {}}
+                              resolveIdeDiff={async () => {}}
+                              readIdeWorkspaceTrust={() => undefined}
+                              subscribeIdeWorkspaceTrust={() => () => {}}
+                              screenReaderEnabled={uiRuntime.app.getScreenReader()}
+                              disableLoadingPhrases={
+                                uiRuntime.app.getAccessibility()
+                                  .disableLoadingPhrases === true
+                              }
+                              debugMode={uiRuntime.app.getDebugMode()}
+                              layoutRuntime={buildLayoutRuntimeForTest(
+                                configSource as never,
+                                await createUiSessionOwner(),
+                              )}
+                              settings={settings}
+                              startupWarnings={[]}
+                              version={'0.0.0-test'}
+                              nightly={false}
+                              mainControlsRef={mainControlsRef}
+                              rootUiRef={rootUiRef}
+                              pendingHistoryItemRef={pendingHistoryItemRef}
+                              contextFileNames={[]}
+                              updateInfo={null}
+                            />
+                          </ShellCommandDisplayProvider>
+                        </GetWorkspaceDirectoriesProvider>
+                      </GetEphemeralSettingProvider>
+                    </TurnProvider>
+                  </MouseProvider>
+                </TerminalProvider>
+              </VimModeProvider>
+            </SettingsProfileProvider>
+          </SettingsContext.Provider>
+        </KeypressProvider>,
+      );
+
+      const frame = rendered.lastFrame() ?? '';
+
+      // In all mode, all items should be present. The tool item renders its
+      // tool call's resultDisplay (the sentinel), not the item's own `text`.
+      expect(frame).toContain('GEMINI_SENTINEL');
+      expect(frame).toContain(TOOL_SENTINEL);
     });
   });
 });

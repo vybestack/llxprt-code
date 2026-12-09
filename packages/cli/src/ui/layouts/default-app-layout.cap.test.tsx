@@ -204,6 +204,10 @@ async function withLayout(
     constrainHeight: true,
     availableTerminalHeight: 37,
     isInputActive: false,
+    // The cap tests assert on committed history emission (user items, gemini
+    // items, truncation). The default 'model' view mode filters out user
+    // items, so opt into 'all' to exercise the emission pipeline unchanged.
+    transcriptViewMode: 'all',
   });
   const turn = createTurnStore();
   turn.commands.setHistoryLimits({ maxItems, maxBytes: MAX_BYTES });

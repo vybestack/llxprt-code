@@ -1,0 +1,85 @@
+{
+  "tmux": {
+    "cols": 120,
+    "rows": 40,
+    "historyLimit": 100000,
+    "scrollbackLines": 20000,
+    "initialWaitMs": 8000
+  },
+  "startCommand": [
+    "/bin/sh",
+    "-c",
+    "exec env CI=0 CONTINUOUS_INTEGRATION=0 NO_COLOR=true FORCE_COLOR=0 NODE_OPTIONS= LLXPRT_CODE_NO_RELAUNCH=true LLXPRT_CODE_SKIP_TERMINAL_CAPABILITY_DETECTION=true LLXPRT_CODE_BUILTIN_COMMANDS_ONLY=true LLXPRT_CODE_SUPPRESS_STATIC_HEADER=true LLXPRT_CODE_WELCOME_CONFIG_PATH=scripts/fixtures/welcome-completed.json LLXPRT_SYSTEM_SETTINGS_PATH=$PWD/scripts/system-settings.interactive-ui.json LLXPRT_FAKE_RESPONSES=scripts/fixtures/issue4156-transcript-tabs.responses.jsonl ${bun} packages/cli/index.ts --provider fake --model fake-model"
+  ],
+  "yolo": true,
+  "inputDiagnostics": true,
+  "steps": [
+    {
+      "type": "waitFor",
+      "scope": "screen",
+      "contains": "Type your message",
+      "timeoutMs": 60000
+    },
+    { "type": "capture", "label": "00-startup", "scope": "screen" },
+
+    {
+      "type": "line",
+      "text": "Read README.md with read_file, then package.json with read_file. Say a short sentence after each. Do not change any todo list.",
+      "submitKeys": ["Enter"]
+    },
+    {
+      "type": "waitFor",
+      "scope": "scrollback",
+      "contains": "esc to cancel",
+      "timeoutMs": 60000
+    },
+    {
+      "type": "waitFor",
+      "scope": "screen",
+      "contains": "LLXPRT4156_TEXT_FINAL",
+      "timeoutMs": 120000
+    },
+    { "type": "wait", "ms": 1000 },
+
+    {
+      "type": "expect",
+      "scope": "screen",
+      "contains": "◉ Model",
+      "timeoutMs": 15000
+    },
+    {
+      "type": "expectCount",
+      "scope": "screen",
+      "contains": "LLXPRT4156_TEXT_FINAL",
+      "equals": 1,
+      "timeoutMs": 5000
+    },
+    {
+      "type": "expectCount",
+      "scope": "screen",
+      "contains": "ReadFile",
+      "equals": 0,
+      "timeoutMs": 5000
+    },
+    { "type": "capture", "label": "01-model-mode-default", "scope": "screen" },
+
+    { "type": "key", "key": "C-w" },
+    { "type": "wait", "ms": 800 },
+    {
+      "type": "expect",
+      "scope": "screen",
+      "contains": "◉ All",
+      "timeoutMs": 15000
+    },
+    {
+      "type": "expect",
+      "scope": "screen",
+      "contains": "ReadFile",
+      "timeoutMs": 15000
+    },
+    { "type": "capture", "label": "02-all-mode", "scope": "screen" },
+
+    { "type": "line", "text": "/quit", "submitKeys": ["Enter"] },
+    { "type": "waitForExit", "timeoutMs": 15000 }
+  ]
+}

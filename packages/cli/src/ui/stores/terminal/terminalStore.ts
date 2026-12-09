@@ -12,6 +12,12 @@ import {
 import { createStore, type Store } from '../createStore.js';
 
 /**
+ * View mode for the transcript region: 'model' shows only AI responses,
+ * 'all' shows every history item (current behavior).
+ */
+export type TranscriptViewMode = 'model' | 'all';
+
+/**
  * Terminal dimensions, focus, capabilities, and pure display preferences for
  * the interactive UI. Every field is a primitive, so narrow selectors keep a
  * resize storm from re-rendering subscribers that do not read the changed
@@ -47,6 +53,8 @@ export interface TerminalState {
   isTodoPanelCollapsed: boolean;
   isQueuedMessagesPanelCollapsed: boolean;
   showDebugProfiler: boolean;
+  /** Transcript view mode: 'model' (AI-only) or 'all' (everything). */
+  transcriptViewMode: TranscriptViewMode;
 
   /**
    * Composer/input plane: mode flags and readouts owned by the input surface.
@@ -94,6 +102,8 @@ export interface TerminalCommands {
   setIsQueuedMessagesPanelCollapsed: (collapsed: boolean) => void;
   toggleDebugProfiler: () => void;
   setTerminalBackgroundColor: (color: string | undefined) => void;
+  setTranscriptViewMode: (mode: TranscriptViewMode) => void;
+  toggleTranscriptViewMode: () => void;
   setShellModeActive: (active: boolean) => void;
   setShowEscapePrompt: (show: boolean) => void;
   setQueueErrorMessage: (message: string | null) => void;
@@ -140,6 +150,7 @@ function initialTerminalState(): TerminalState {
     isTodoPanelCollapsed: false,
     isQueuedMessagesPanelCollapsed: false,
     showDebugProfiler: false,
+    transcriptViewMode: 'model',
     terminalBackgroundColor: undefined,
     shellModeActive: false,
     showEscapePrompt: false,
@@ -179,6 +190,8 @@ type TerminalDisplayCommands = Pick<
   | 'setIsQueuedMessagesPanelCollapsed'
   | 'toggleDebugProfiler'
   | 'setTerminalBackgroundColor'
+  | 'setTranscriptViewMode'
+  | 'toggleTranscriptViewMode'
 >;
 
 type TerminalInputCommands = Pick<
@@ -314,6 +327,21 @@ function createTerminalDisplayCommands(
     );
   };
 
+  const setTranscriptViewMode = (mode: TranscriptViewMode): void => {
+    store.setState((prev) =>
+      prev.transcriptViewMode === mode
+        ? prev
+        : { ...prev, transcriptViewMode: mode },
+    );
+  };
+
+  const toggleTranscriptViewMode = (): void => {
+    store.setState((prev) => ({
+      ...prev,
+      transcriptViewMode: prev.transcriptViewMode === 'model' ? 'all' : 'model',
+    }));
+  };
+
   return {
     setCapabilities,
     setCopyModeEnabled,
@@ -325,6 +353,8 @@ function createTerminalDisplayCommands(
     setIsQueuedMessagesPanelCollapsed,
     toggleDebugProfiler,
     setTerminalBackgroundColor,
+    setTranscriptViewMode,
+    toggleTranscriptViewMode,
   };
 }
 

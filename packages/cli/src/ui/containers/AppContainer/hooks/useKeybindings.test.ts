@@ -68,6 +68,7 @@ interface HookHarness {
   setIsTodoPanelCollapsed: ReturnType<typeof vi.fn>;
   setIsQueuedMessagesPanelCollapsed: ReturnType<typeof vi.fn>;
   setConstrainHeight: ReturnType<typeof vi.fn>;
+  toggleTranscriptViewMode: ReturnType<typeof vi.fn>;
   refreshStatic: ReturnType<typeof vi.fn>;
   addItem: ReturnType<typeof vi.fn>;
   handleSlashCommand: ReturnType<typeof vi.fn>;
@@ -83,12 +84,20 @@ const CTRL_BRACKET_KEY: Key = {
   sequence: ']',
 };
 
-const CTRL_Q_KEY: Key = {
+const CTRL_H_KEY: Key = {
   ctrl: true,
   meta: false,
   shift: false,
-  name: 'q',
-  sequence: 'q',
+  name: 'h',
+  sequence: 'h',
+};
+
+const CTRL_W_KEY: Key = {
+  ctrl: true,
+  meta: false,
+  shift: false,
+  name: 'w',
+  sequence: 'w',
 };
 
 const ctrlKey = (name: string, sequence = name): Key => ({
@@ -109,6 +118,7 @@ const createHarness = (): HookHarness => ({
   setIsTodoPanelCollapsed: vi.fn(),
   setIsQueuedMessagesPanelCollapsed: vi.fn(),
   setConstrainHeight: vi.fn(),
+  toggleTranscriptViewMode: vi.fn(),
   refreshStatic: vi.fn(),
   addItem: vi.fn().mockReturnValue(1),
   handleSlashCommand: vi.fn().mockResolvedValue({ type: 'handled' }),
@@ -135,6 +145,8 @@ const buildDisplay = (
   setIsQueuedMessagesPanelCollapsed: harness.setIsQueuedMessagesPanelCollapsed,
   constrainHeight: true,
   setConstrainHeight: harness.setConstrainHeight,
+  transcriptViewMode: 'model',
+  toggleTranscriptViewMode: harness.toggleTranscriptViewMode,
   refreshStatic: harness.refreshStatic,
   addItem: harness.addItem,
   handleSlashCommand: harness.handleSlashCommand,
@@ -544,7 +556,7 @@ describe('useKeybindings', () => {
       expect(harness.setIsTodoPanelCollapsed).not.toHaveBeenCalled();
     });
 
-    it('Ctrl+] does not interfere with Ctrl+q (toggle todo panel)', () => {
+    it('Ctrl+H toggles todo panel', () => {
       const harness = createHarness();
 
       renderUseKeybindings(harness);
@@ -552,10 +564,26 @@ describe('useKeybindings', () => {
       const handler = getRegisteredHandler();
 
       act(() => {
-        handler(CTRL_Q_KEY);
+        handler(CTRL_H_KEY);
       });
 
       expect(harness.setIsTodoPanelCollapsed).toHaveBeenCalledWith(true);
+      expect(harness.setIsQueuedMessagesPanelCollapsed).not.toHaveBeenCalled();
+    });
+
+    it('Ctrl+W toggles transcript view mode', () => {
+      const harness = createHarness();
+
+      renderUseKeybindings(harness);
+
+      const handler = getRegisteredHandler();
+
+      act(() => {
+        handler(CTRL_W_KEY);
+      });
+
+      expect(harness.toggleTranscriptViewMode).toHaveBeenCalledTimes(1);
+      expect(harness.setIsTodoPanelCollapsed).not.toHaveBeenCalled();
       expect(harness.setIsQueuedMessagesPanelCollapsed).not.toHaveBeenCalled();
     });
   });
