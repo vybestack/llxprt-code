@@ -11,10 +11,7 @@
  */
 
 import { EventEmitter } from 'node:events';
-import {
-  describeTimeoutTermination,
-  readConfiguredTimeoutSeconds,
-} from '@vybestack/llxprt-code-tools/utils/timeoutResolution.js';
+import { describeTimeoutTermination } from '@vybestack/llxprt-code-tools/utils/timeoutResolution.js';
 import type { OutputObject } from '../core/subagentTypes.js';
 import { DebugLogger } from '../debug/DebugLogger.js';
 
@@ -33,18 +30,15 @@ export interface AsyncTaskInfo {
   abortController?: AbortController;
 }
 
-/** Shipped task timeout bounds, mirrored from the agents `task` tool so the
- *  watchdog resolves the same effective deadline the launch path armed. */
-const DEFAULT_TASK_TIMEOUT_SECONDS = 900;
-const MAX_TASK_TIMEOUT_SECONDS = 1800;
+/** Shipped fallback bound for registrations that never resolved a timeout, so
+ *  a legacy caller's task still reaches a terminal state (#4151). Mirrors
+ *  `DEFAULT_TASK_TIMEOUT_SECONDS` in the agents `task` tool. */
+const FALLBACK_TASK_TIMEOUT_SECONDS = 900;
+
+/** Setting names quoted in the legible stale-task failure message so the
+ *  parent agent knows which parameters bound the run (#4151). */
 const TASK_TIMEOUT_DEFAULT_SETTING = 'task-default-timeout-seconds';
 const TASK_TIMEOUT_MAX_SETTING = 'task-max-timeout-seconds';
-
-/** The task timeout settings the manager reads to resolve a watchdog deadline. */
-export interface AsyncTaskTimeoutPolicy {
-  readonly [TASK_TIMEOUT_DEFAULT_SETTING]?: unknown;
-  readonly [TASK_TIMEOUT_MAX_SETTING]?: unknown;
-}
 
 /**
  * Extra margin added on top of the resolved timeout before a stale running task
@@ -64,7 +58,12 @@ export interface RegisterTaskInput {
   /** The effective timeout (seconds) the launch path resolved for this task,
    *  including any explicit `timeout_seconds` request. The stale-running
    *  watchdog bounds the task by this value so the registered deadline and the
-   *  launch timeout can never drift. `undefined` means unbounded: no watchdog. */
+   *  launch timeout can never drift. An explicitly unbounded launch resolves
+   *  to `undefined` here and must be carried through as `undefined`: the
+   *  watchdog arms nothing and the task can run as long as it needs. Omitting
+   *  the field entirely (legacy callers that never resolved a timeout) falls
+   *  back to the shipped default/ceiling bound so such tasks still reach a
+   *  terminal state. */
   timeoutSeconds?: number;
 }
 
@@ -89,54 +88,32 @@ export class AsyncTaskManager {
     new Map();
   private readonly staleLogger = new DebugLogger('llxprt:async-task');
 
-  constructor(
-    maxAsyncTasks: number = 5,
-    private readonly readTimeoutPolicy: () => AsyncTaskTimeoutPolicy = () => ({}),
-  ) {
+  constructor(maxAsyncTasks: number = 5) {
     this.maxAsyncTasks = maxAsyncTasks;
     this.emitter = new EventEmitter();
     this.emitter.setMaxListeners(50);
   }
 
   /**
-   * Resolve the effective timeout (seconds) the watchdog bounds a running task
-   * to, from the configured default and ceiling. Returns `undefined` when the
-   * resolved timeout is unbounded (the operator declined a ceiling), because an
-   * unbounded run arms no launch timeout and must not be failed by the
-   * watchdog. Mirrors the launch path's resolution so the watchdog deadline and
-   * the launch timeout can never drift.
+   * Arm the stale-running watchdog for a task. The bound is the launch path's
+   * resolved timeout for this task, captured at registration so a later
+   * settings change cannot make the callback throw or silently no-op mid-run.
+   * An explicitly unbounded launch registers `timeoutSeconds: undefined` and
+   * arms nothing: the task may run as long as it needs and its eventual result
+   * must never be discarded by the manager. A registration that omits the
+   * field entirely (legacy callers that never resolved a timeout) still gets
+   * the shipped default bound, so even those tasks reach a terminal state.
    */
-  private resolveStaleTimeoutSeconds(): number | undefined {
-    const policy = this.readTimeoutPolicy();
-    const defaultSeconds = readConfiguredTimeoutSeconds(
-      { [TASK_TIMEOUT_DEFAULT_SETTING]: policy[TASK_TIMEOUT_DEFAULT_SETTING] },
-      TASK_TIMEOUT_DEFAULT_SETTING,
-      DEFAULT_TASK_TIMEOUT_SECONDS,
-    );
-    const maxSeconds = readConfiguredTimeoutSeconds(
-      { [TASK_TIMEOUT_MAX_SETTING]: policy[TASK_TIMEOUT_MAX_SETTING] },
-      TASK_TIMEOUT_MAX_SETTING,
-      MAX_TASK_TIMEOUT_SECONDS,
-    );
-    // No requested override: the watchdog bounds the default/ceiling, the same
-    // resolution the launch path uses when no explicit timeout was asked.
-    const chosen = defaultSeconds;
-    if (maxSeconds === -1) {
-      return chosen === -1 ? undefined : chosen;
+  private armWatchdog(id: string, input: RegisterTaskInput): void {
+    if (!('timeoutSeconds' in input)) {
+      this.armFallbackWatchdog(id, FALLBACK_TASK_TIMEOUT_SECONDS);
+      return;
     }
-    return chosen === -1 ? maxSeconds : Math.min(chosen, maxSeconds);
+    if (input.timeoutSeconds === undefined) return;
+    this.armFallbackWatchdog(id, input.timeoutSeconds);
   }
 
-  /**
-   * Arm the stale-running watchdog for a task. When the launch path supplied a
-   * resolved timeout it bounds the task directly; otherwise the watchdog falls
-   * back to the configured default/ceiling. The seconds are captured here so a
-   * later settings change cannot make the callback throw or silently no-op
-   * mid-run. `undefined` means unbounded and arms no watchdog.
-   */
-  private armWatchdog(id: string, timeoutSeconds?: number): void {
-    const seconds = timeoutSeconds ?? this.resolveStaleTimeoutSeconds();
-    if (seconds === undefined) return;
+  private armFallbackWatchdog(id: string, seconds: number): void {
     const timer = setTimeout(
       () => {
         this.watchdogs.delete(id);
@@ -270,11 +247,9 @@ export class AsyncTaskManager {
     this.tasks.set(input.id, task);
 
     // Arm the stale-running watchdog so a task whose terminal transition never
-    // arrives is still failed eventually (Class 2, #4151). The deadline uses the
-    // task's resolved timeout so an explicit request above the default is not
-    // cut short; it is captured now so a later settings change cannot make the
-    // callback throw or silently no-op mid-run.
-    this.armWatchdog(input.id, input.timeoutSeconds);
+    // arrives is still failed eventually (Class 2, #4151). An explicitly
+    // unbounded launch (`timeoutSeconds: undefined`) arms nothing.
+    this.armWatchdog(input.id, input);
     // Line 096: Return task (note: design says no event for launch)
     return task;
   }

@@ -4,10 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import type { SettingsService } from '@vybestack/llxprt-code-settings';
-import {
-  AsyncTaskManager,
-  type AsyncTaskTimeoutPolicy,
-} from '@vybestack/llxprt-code-core/services/asyncTaskManager.js';
+import { AsyncTaskManager } from '@vybestack/llxprt-code-core/services/asyncTaskManager.js';
 import { TaskLaunchOwner } from '../session/task-launch-owner.js';
 import type { ShellJobOwner } from '../session/shell-job-owner.js';
 import { resolveMaxAsyncTasks } from '@vybestack/llxprt-code-core/config/asyncTaskServices.js';
@@ -40,17 +37,8 @@ export function assembleTaskOwner(
   borrowed?: AsyncTaskManager,
 ): TaskLaunchOwner {
   const readMaxTasks = (): number => resolveMaxAsyncTasks(settings);
-  // The manager's stale-running watchdog reads the same task-timeout settings
-  // the launch path resolves, so a task whose terminal transition never arrives
-  // is still failed at the configured bound (Class 2, #4151).
-  const readTimeoutPolicy = (): AsyncTaskTimeoutPolicy => ({
-    'task-default-timeout-seconds': settings.get(
-      'task-default-timeout-seconds',
-    ),
-    'task-max-timeout-seconds': settings.get('task-max-timeout-seconds'),
-  });
   return new TaskLaunchOwner(
-    borrowed ?? new AsyncTaskManager(readMaxTasks(), readTimeoutPolicy),
+    borrowed ?? new AsyncTaskManager(readMaxTasks()),
     readMaxTasks,
   );
 }
