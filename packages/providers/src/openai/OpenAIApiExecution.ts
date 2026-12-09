@@ -30,6 +30,7 @@ import {
 } from '../utils/dumpSDKContext.js';
 import { type DumpMode } from '../utils/dumpContext.js';
 import { type OpenAITool } from './schemaConverter.js';
+import { type ToolFormat } from '@vybestack/llxprt-code-tools/IToolFormatter.js';
 import { withBoundedJsonHttpBody } from '../utils/boundedJsonBody.js';
 
 import type { DumpAttemptContext } from '../utils/dumpAttemptContext.js';
@@ -58,6 +59,7 @@ export interface ApiExecutionOptions {
   dumpMode: DumpMode | undefined;
   baseURL: string | undefined;
   model: string;
+  detectedFormat: ToolFormat;
   formattedTools: OpenAITool[] | undefined;
   streamingEnabled: boolean;
   attemptContext?: DumpAttemptContext;
@@ -125,6 +127,7 @@ interface ErrorContext {
   mergedHeaders: Record<string, string> | undefined;
   apiKey: string | undefined;
   model: string;
+  detectedFormat: ToolFormat;
   formattedTools: OpenAITool[] | undefined;
   streamingEnabled: boolean;
   attemptContext?: DumpAttemptContext;
@@ -191,10 +194,12 @@ async function handleCerebrasToolError(
   resolvedBaseURL: string | undefined,
   ctx: ErrorContext,
 ): Promise<boolean> {
+  const isCerebrasEndpoint = resolvedBaseURL?.includes('cerebras') ?? false;
+  const isQwenFormat =
+    ctx.model.toLowerCase().includes('qwen') && ctx.detectedFormat === 'qwen';
   if (
     !errorMessage.includes('Tool is not present in the tools list') ||
-    (!ctx.model.toLowerCase().includes('qwen') &&
-      !(resolvedBaseURL?.includes('cerebras') ?? false))
+    (!isCerebrasEndpoint && !isQwenFormat)
   ) {
     return false;
   }
@@ -526,6 +531,7 @@ async function executeStreamingRequest(
       mergedHeaders: opts.mergedHeaders,
       apiKey: opts.client.apiKey,
       model: opts.model,
+      detectedFormat: opts.detectedFormat,
       formattedTools: opts.formattedTools,
       streamingEnabled: opts.streamingEnabled,
       attemptContext: opts.attemptContext,
@@ -627,6 +633,7 @@ async function executeNonStreamingRequest(
       mergedHeaders: opts.mergedHeaders,
       apiKey: opts.client.apiKey,
       model: opts.model,
+      detectedFormat: opts.detectedFormat,
       formattedTools: opts.formattedTools,
       streamingEnabled: opts.streamingEnabled,
       attemptContext: opts.attemptContext,

@@ -65,6 +65,22 @@ function buildPipelineToolCallBlocks(
   return blocks;
 }
 
+function reasoningContent(
+  state: StreamingState,
+  deps: StreamProcessorDeps,
+): { cleanedText: string; toolCalls: ToolCallBlock[] } {
+  if (state.accumulatedReasoningContent.length === 0) {
+    return { cleanedText: '', toolCalls: [] };
+  }
+  if (deps.explicitOpenAIToolFormat === true) {
+    return { cleanedText: state.accumulatedReasoningContent, toolCalls: [] };
+  }
+  return extractKimiToolCallsFromText(
+    state.accumulatedReasoningContent,
+    deps.logger,
+  );
+}
+
 /**
  * Emit combined terminal content with reasoning blocks and pipeline tool calls.
  */
@@ -74,12 +90,7 @@ export function* emitCombinedTerminalContent(
   deps: StreamProcessorDeps,
 ): Generator<IContent, void, unknown> {
   const { cleanedText: cleanedReasoning, toolCalls: reasoningToolCalls } =
-    state.accumulatedReasoningContent.length > 0
-      ? extractKimiToolCallsFromText(
-          state.accumulatedReasoningContent,
-          deps.logger,
-        )
-      : { cleanedText: '', toolCalls: [] as ToolCallBlock[] };
+    reasoningContent(state, deps);
 
   const pipelineToolCallBlocks = buildPipelineToolCallBlocks(state, deps);
 

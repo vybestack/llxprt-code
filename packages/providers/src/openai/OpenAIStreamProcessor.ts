@@ -66,6 +66,7 @@ export interface StreamProcessorDeps {
   logger: DebugLogger;
   getBaseURL: () => string | undefined;
   reasoningFieldName?: string;
+  explicitOpenAIToolFormat?: boolean;
   /**
    * Raw token-delta timing signal (issue #3473). Invoked exactly once per
    * raw token-bearing choice/delta (reasoning, buffered or immediate
@@ -275,6 +276,7 @@ function processReasoningDelta(
       choice.delta,
       deps.logger,
       deps.reasoningFieldName,
+      deps.explicitOpenAIToolFormat !== true,
     );
   if (reasoningBlock) {
     state.accumulatedReasoningContent += reasoningBlock.thought;
@@ -553,6 +555,7 @@ function handleStreamError(
   error: unknown,
   abortSignal: AbortSignal | undefined,
   model: string,
+  detectedFormat: string,
   deps: StreamProcessorDeps,
 ): never {
   if (isCancellation(error, abortSignal)) {
@@ -567,8 +570,8 @@ function handleStreamError(
   const baseURL = deps.getBaseURL();
   if (
     errorMessage.includes('Tool is not present in the tools list') &&
-    (model.toLowerCase().includes('qwen') ||
-      baseURL?.includes('cerebras') === true)
+    (baseURL?.includes('cerebras') === true ||
+      (model.toLowerCase().includes('qwen') && detectedFormat === 'qwen'))
   ) {
     deps.logger.error(
       'Cerebras/Qwen API error: Tool not found despite being in request. This is a known API issue.',
@@ -782,7 +785,7 @@ export async function* processStreamingResponse(
       );
     }
   } catch (error) {
-    handleStreamError(error, abortSignal, model, deps);
+    handleStreamError(error, abortSignal, model, detectedFormat, deps);
   }
 
   yield* finalizeStreamingState(

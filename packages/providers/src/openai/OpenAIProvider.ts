@@ -98,8 +98,6 @@ import {
 import { declaredMediaTransportCapabilities } from '../providerMediaTransportCapabilities.js';
 import { resolveRawTokenDeltaNotifier } from '../logging/attemptLifecycle.js';
 import type { ModelDefaultRule } from '../composition/providerAliases.js';
-import { createUnallowedModelParametersResolver as makeResolver } from '../openai-responses/unallowedModelParameters.js';
-
 import type { ProviderFileLifecycle } from '../providerFilePolicy.js';
 import { buildContinuationMessages } from './OpenAIRequestBuilder.js';
 import { extractContinuationChunkText } from './OpenAIStreamChunkText.js';
@@ -109,34 +107,8 @@ import {
   instantiateClient,
   mergeInvocationHeaders,
 } from './OpenAIClientFactory.js';
-
-/**
- * Typed options object for {@link OpenAIProvider.dispatchResponse}.
- *
- * @issue #2524 — Replaces the 12-positional-parameter list for clarity and
- *   safety.
- */
-interface DispatchResponseOptions {
-  response:
-    | AsyncIterable<OpenAI.Chat.Completions.ChatCompletionChunk>
-    | OpenAI.Chat.Completions.ChatCompletion;
-  model: string;
-  detectedFormat: string;
-  streamingEnabled: boolean;
-  abortSignal: AbortSignal | undefined;
-  requestBody: OpenAI.Chat.ChatCompletionCreateParams;
-  messagesWithSystem: OpenAI.Chat.Completions.ChatCompletionMessageParam[];
-  client: OpenAI;
-  mergedHeaders: Record<string, string> | undefined;
-  baseURL: string | undefined;
-  logger: DebugLogger;
-  reasoningFieldName: string | undefined;
-  /**
-   * Raw token-delta timing notifier resolved from request metadata (issue
-   * #3473). Undefined when no attempt-lifecycle observer is attached.
-   */
-  onRawTokenDelta: (() => void) | undefined;
-}
+import { createUnallowedModelParametersResolver as makeResolver } from '../openai-responses/unallowedModelParameters.js';
+import type { DispatchResponseOptions } from './OpenAIProviderTypes.js';
 
 function getReasoningFieldName(
   invocation: NormalizedGenerateChatOptions['invocation'],
@@ -648,6 +620,7 @@ export class OpenAIProvider extends BaseProvider implements IProvider {
         logger: options.logger,
         getBaseURL: () => this.getBaseURL(),
         reasoningFieldName: options.reasoningFieldName,
+        explicitOpenAIToolFormat: options.explicitOpenAIToolFormat,
         onRawTokenDelta: options.onRawTokenDelta,
       };
       yield* processStreamingResponse(
@@ -668,6 +641,7 @@ export class OpenAIProvider extends BaseProvider implements IProvider {
         toolCallPipeline: this.toolCallPipeline,
         textToolParser: this.textToolParser,
         logger: options.logger,
+        explicitOpenAIToolFormat: options.explicitOpenAIToolFormat,
       };
       yield* handleNonStreamingResponse(
         options.response as OpenAI.Chat.Completions.ChatCompletion,
@@ -765,6 +739,7 @@ export class OpenAIProvider extends BaseProvider implements IProvider {
     const {
       model,
       detectedFormat,
+      explicitOpenAIToolFormat,
       formattedTools,
       streamingEnabled,
       requestBody,
@@ -789,6 +764,7 @@ export class OpenAIProvider extends BaseProvider implements IProvider {
       baseURL,
       model,
       formattedTools,
+      detectedFormat,
       streamingEnabled,
       attemptContext: readProviderAttemptContext(options),
       retentionLimits: resolveDumpRetentionLimits(
@@ -802,6 +778,7 @@ export class OpenAIProvider extends BaseProvider implements IProvider {
       response,
       model,
       detectedFormat,
+      explicitOpenAIToolFormat,
       streamingEnabled,
       abortSignal,
       requestBody,

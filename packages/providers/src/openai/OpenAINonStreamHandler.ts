@@ -76,6 +76,7 @@ export interface NonStreamHandlerDeps {
   toolCallPipeline: ToolCallPipeline;
   textToolParser: GemmaToolCallParser;
   logger: DebugLogger;
+  explicitOpenAIToolFormat: boolean;
 }
 
 /**
@@ -112,6 +113,7 @@ function buildUsageMetadata(
 function buildTextBlocks(
   messageContent: unknown,
   logger: DebugLogger,
+  explicitOpenAIToolFormat: boolean,
 ): {
   blocks: Array<TextBlock | ToolCallBlock>;
   kimiCleanContent: string | undefined;
@@ -123,7 +125,9 @@ function buildTextBlocks(
 
   const rawContent = coerceMessageContentToString(messageContent);
   if (rawContent) {
-    const kimiParsed = extractKimiToolCallsFromText(rawContent, logger);
+    const kimiParsed = explicitOpenAIToolFormat
+      ? { cleanedText: rawContent, toolCalls: [] }
+      : extractKimiToolCallsFromText(rawContent, logger);
     kimiCleanContent = kimiParsed.cleanedText;
     kimiToolBlocks = kimiParsed.toolCalls;
 
@@ -254,6 +258,7 @@ export async function* handleNonStreamingResponse(
   const textResult = buildTextBlocks(
     choice.message.content as unknown,
     deps.logger,
+    deps.explicitOpenAIToolFormat,
   );
   const blocks: Array<TextBlock | ToolCallBlock> = [...textResult.blocks];
 
@@ -276,7 +281,7 @@ export async function* handleNonStreamingResponse(
   }
 
   // Check for InTheDocument format in text content
-  if (textResult.kimiCleanContent) {
+  if (textResult.kimiCleanContent && !deps.explicitOpenAIToolFormat) {
     processTextToolCalls(
       textResult.kimiCleanContent,
       blocks,
