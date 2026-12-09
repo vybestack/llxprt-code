@@ -156,8 +156,8 @@ describe('keyMatchers', () => {
     },
     {
       command: Command.DELETE_CHAR_LEFT,
-      positive: [createKey('backspace'), createKey('h', { ctrl: true })],
-      negative: [createKey('h'), createKey('x', { ctrl: true })],
+      positive: [createKey('backspace')],
+      negative: [createKey('h', { ctrl: true }), createKey('h'), createKey('x', { ctrl: true })],
     },
     {
       command: Command.DELETE_CHAR_RIGHT,
@@ -169,9 +169,8 @@ describe('keyMatchers', () => {
       positive: [
         createKey('backspace', { ctrl: true }),
         createKey('backspace', { meta: true }),
-        createKey('w', { ctrl: true }),
       ],
-      negative: [createKey('backspace'), createKey('delete', { ctrl: true })],
+      negative: [createKey('backspace'), createKey('w', { ctrl: true }), createKey('delete', { ctrl: true })],
     },
     {
       command: Command.DELETE_WORD_FORWARD,
@@ -327,8 +326,8 @@ describe('keyMatchers', () => {
     },
     {
       command: Command.TOGGLE_TODO_DIALOG,
-      positive: [createKey('q', { ctrl: true })],
-      negative: [createKey('q'), createKey('t', { ctrl: true })],
+      positive: [createKey('h', { ctrl: true })],
+      negative: [createKey('h'), createKey('t', { ctrl: true })],
     },
     {
       command: Command.SHOW_IDE_CONTEXT_DETAIL,
