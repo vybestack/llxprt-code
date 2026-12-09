@@ -180,6 +180,7 @@ describe('interactive Agent owner AppWrapper', () => {
                         ]}
                         appState={initialAppState}
                         appDispatch={() => {}}
+                        terminalStoreSeed={{ transcriptViewMode: 'all' }}
                       />
                     </AppDispatchProvider>
                   </OverflowProvider>

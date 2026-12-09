@@ -157,7 +157,11 @@ describe('keyMatchers', () => {
     {
       command: Command.DELETE_CHAR_LEFT,
       positive: [createKey('backspace')],
-      negative: [createKey('h', { ctrl: true }), createKey('h'), createKey('x', { ctrl: true })],
+      negative: [
+        createKey('h', { ctrl: true }),
+        createKey('h'),
+        createKey('x', { ctrl: true }),
+      ],
     },
     {
       command: Command.DELETE_CHAR_RIGHT,
@@ -170,7 +174,11 @@ describe('keyMatchers', () => {
         createKey('backspace', { ctrl: true }),
         createKey('backspace', { meta: true }),
       ],
-      negative: [createKey('backspace'), createKey('w', { ctrl: true }), createKey('delete', { ctrl: true })],
+      negative: [
+        createKey('backspace'),
+        createKey('w', { ctrl: true }),
+        createKey('delete', { ctrl: true }),
+      ],
     },
     {
       command: Command.DELETE_WORD_FORWARD,

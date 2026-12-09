@@ -240,6 +240,10 @@ export interface AppContainerRuntimeProps
   operationLifecycle?: OperationLifecycleRegistry;
   /** P12: optional memory telemetry controller (perf+memory enabled only). */
   memoryController?: MemoryTelemetryController;
+  /** Optional seed for the terminal store (e.g. transcriptViewMode for tests). */
+  terminalStoreSeed?: Partial<
+    import('./stores/terminal/terminalStore.js').TerminalState
+  >;
 }
 
 /** Dialog-data runtime: wiring only; every param is bootstrap/store-owned. */
@@ -453,7 +457,7 @@ function useBootstrapMemoryReads(memory: ContainerMemoryReads) {
 export const AppContainerRuntime = (props: AppContainerRuntimeProps) => {
   debug.debug('AppContainer architecture active (v2)');
   const { containerApp, containerRuntime, settings } = props;
-  const stores = useAppStores(containerRuntime);
+  const stores = useAppStores(containerRuntime, props.terminalStoreSeed);
   const { recordingIntegrationRef, recordingSwapCallbacks } =
     useRecordingInfrastructure(
       props.initialRecordingService,
