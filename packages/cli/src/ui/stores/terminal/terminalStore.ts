@@ -55,6 +55,7 @@ export interface TerminalState {
   showDebugProfiler: boolean;
   /** Transcript view mode: 'model' (AI-only) or 'all' (everything). */
   transcriptViewMode: TranscriptViewMode;
+  commandOutputHidden: boolean;
 
   /**
    * Composer/input plane: mode flags and readouts owned by the input surface.
@@ -104,6 +105,7 @@ export interface TerminalCommands {
   setTerminalBackgroundColor: (color: string | undefined) => void;
   setTranscriptViewMode: (mode: TranscriptViewMode) => void;
   toggleTranscriptViewMode: () => void;
+  setCommandOutputHidden: (hidden: boolean) => void;
   setShellModeActive: (active: boolean) => void;
   setShowEscapePrompt: (show: boolean) => void;
   setQueueErrorMessage: (message: string | null) => void;
@@ -151,6 +153,7 @@ function initialTerminalState(): TerminalState {
     isQueuedMessagesPanelCollapsed: false,
     showDebugProfiler: false,
     transcriptViewMode: 'model',
+    commandOutputHidden: false,
     terminalBackgroundColor: undefined,
     shellModeActive: false,
     showEscapePrompt: false,
@@ -196,6 +199,7 @@ type TerminalDisplayCommands = Pick<
 
 type TerminalInputCommands = Pick<
   TerminalCommands,
+  | 'setCommandOutputHidden'
   | 'setShellModeActive'
   | 'setShowEscapePrompt'
   | 'setQueueErrorMessage'
@@ -278,7 +282,12 @@ function createTerminalDisplayCommands(
   store: Store<TerminalState>,
 ): TerminalDisplayCommands {
   const setCapabilities = (capabilities: TerminalCapabilities): void => {
-    store.setState((prev) => ({ ...prev, ...capabilities }));
+    store.setState((prev) => ({
+      ...prev,
+      ...capabilities,
+      commandOutputHidden:
+        capabilities.useAlternateBuffer && prev.commandOutputHidden,
+    }));
   };
 
   const setCopyModeEnabled = (enabled: boolean): void => {
@@ -331,15 +340,14 @@ function createTerminalDisplayCommands(
     store.setState((prev) =>
       prev.transcriptViewMode === mode
         ? prev
-        : { ...prev, transcriptViewMode: mode },
+        : { ...prev, transcriptViewMode: mode, commandOutputHidden: false },
     );
   };
 
   const toggleTranscriptViewMode = (): void => {
-    store.setState((prev) => ({
-      ...prev,
-      transcriptViewMode: prev.transcriptViewMode === 'model' ? 'all' : 'model',
-    }));
+    setTranscriptViewMode(
+      store.getState().transcriptViewMode === 'model' ? 'all' : 'model',
+    );
   };
 
   return {
@@ -380,7 +388,19 @@ function createTerminalInputCommands(
     );
   };
 
+  const setCommandOutputHidden = (hidden: boolean): void => {
+    const state = store.getState();
+    const next =
+      hidden &&
+      state.useAlternateBuffer &&
+      state.transcriptViewMode === 'model';
+    if (state.commandOutputHidden !== next) {
+      store.setState({ ...state, commandOutputHidden: next });
+    }
+  };
+
   return {
+    setCommandOutputHidden,
     setShellModeActive,
     setShowEscapePrompt,
     setQueueErrorMessage,

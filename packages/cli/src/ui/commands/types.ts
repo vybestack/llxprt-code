@@ -51,6 +51,7 @@ export interface CommandContext {
   ui: {
     /** Adds a new item to the history display. */
     addItem: UseHistoryManagerReturn['addItem'];
+    onHistoryOutput?: (type: HistoryItemWithoutId['type']) => void;
     /** Clears all history items and the console screen. */
     clear: () => void;
     /**

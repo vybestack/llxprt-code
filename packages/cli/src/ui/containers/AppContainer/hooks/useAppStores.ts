@@ -17,7 +17,6 @@ import {
 } from '../../../stores/dialog/dialogOpeners.js';
 import {
   createTerminalStore,
-  type TerminalState,
   type TerminalStore,
 } from '../../../stores/terminal/terminalStore.js';
 import {
@@ -41,12 +40,11 @@ export interface AppStores {
 /** Stores retain identity across renders and StrictMode effect replay. */
 export function useAppStores(
   runtime: Pick<ContainerRuntimeReads, 'getModel'>,
-  terminalStoreSeed?: Partial<TerminalState>,
 ): AppStores {
   const storesRef = useRef<Omit<AppStores, 'dialogOpeners'> | null>(null);
   storesRef.current ??= {
     dialogStore: createDialogStore(),
-    terminalStore: createTerminalStore(terminalStoreSeed),
+    terminalStore: createTerminalStore(),
     turnStore: createTurnStore(),
     settingsStore: createSettingsProfileStore({
       currentModel: runtime.getModel(),

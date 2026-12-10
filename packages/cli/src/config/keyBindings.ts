@@ -161,11 +161,8 @@ export const defaultKeyBindings: KeyBindingConfig = {
   [Command.KILL_LINE_LEFT]: [{ key: 'u', ctrl: true }],
   [Command.CLEAR_INPUT]: [{ key: 'c', ctrl: true, shift: false }],
   // Added command (meta/alt/option) for mac compatibility.
-  // Ctrl+W alias removed: it collided with the global TOGGLE_TRANSCRIPT_VIEW
-  // binding (KeypressContext broadcasts every key to all subscribers, so the
-  // text buffer and the global keybinding layer would both fire on the same
-  // key). Ctrl+Backspace and Cmd+Backspace remain the word-delete bindings.
   [Command.DELETE_WORD_BACKWARD]: [
+    { key: 'w', ctrl: true },
     { key: 'backspace', ctrl: true },
     { key: 'backspace', command: true },
   ],
@@ -173,10 +170,8 @@ export const defaultKeyBindings: KeyBindingConfig = {
     { key: 'delete', ctrl: true },
     { key: 'delete', command: true },
   ],
-  // Ctrl+H alias removed: it collided with the global task-panel toggle
-  // binding (same broadcast rationale). Plain Backspace remains the
-  // char-delete binding.
-  [Command.DELETE_CHAR_LEFT]: [{ key: 'backspace' }],
+  // Ctrl+H is indistinguishable from Backspace on normal terminals.
+  [Command.DELETE_CHAR_LEFT]: [{ key: 'backspace' }, { key: 'h', ctrl: true }],
   [Command.DELETE_CHAR_RIGHT]: [{ key: 'delete' }, { key: 'd', ctrl: true }],
   [Command.UNDO]: [{ key: 'z', ctrl: true, shift: false }],
   [Command.REDO]: [{ key: 'z', ctrl: true, shift: true }],
@@ -268,9 +263,9 @@ export const defaultKeyBindings: KeyBindingConfig = {
   // App Controls
   [Command.SHOW_ERROR_DETAILS]: [{ key: 'o', ctrl: true }],
   [Command.TOGGLE_TOOL_DESCRIPTIONS]: [{ key: 't', ctrl: true }],
-  [Command.TOGGLE_TODO_DIALOG]: [{ key: 'h', ctrl: true }],
+  [Command.TOGGLE_TODO_DIALOG]: [{ key: 'f10' }],
   [Command.TOGGLE_QUEUED_MESSAGES]: [{ key: ']', ctrl: true }],
-  [Command.TOGGLE_TRANSCRIPT_VIEW]: [{ key: 'w', ctrl: true }],
+  [Command.TOGGLE_TRANSCRIPT_VIEW]: [{ key: 'f12' }],
   [Command.SHOW_IDE_CONTEXT_DETAIL]: [{ key: 'g', ctrl: true }],
   [Command.TOGGLE_MARKDOWN]: [{ key: 'm', command: true }],
   [Command.TOGGLE_COPY_MODE]: [{ key: 's', ctrl: true }],
@@ -564,7 +559,7 @@ export const commandDescriptions: Readonly<Record<Command, string>> = {
   [Command.TOGGLE_QUEUED_MESSAGES]:
     'Toggle the queued messages panel visibility.',
   [Command.TOGGLE_TRANSCRIPT_VIEW]:
-    'Toggle between Model-only and All transcript views.',
+    'Toggle between Model-only and All transcript views (alternate buffer).',
   [Command.SHOW_IDE_CONTEXT_DETAIL]: 'Show IDE context details.',
   [Command.TOGGLE_MARKDOWN]: 'Toggle Markdown rendering.',
   [Command.TOGGLE_COPY_MODE]: 'Toggle copy mode when in alternate buffer mode.',

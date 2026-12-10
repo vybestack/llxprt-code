@@ -38,17 +38,17 @@ Default keyboard shortcuts for editing, navigation, and UI control.
 
 ## Editing
 
-| Action                                           | Keys                                      |
-| ------------------------------------------------ | ----------------------------------------- |
-| Delete from the cursor to the end of the line.   | `Ctrl + K`                                |
-| Delete from the cursor to the start of the line. | `Ctrl + U`                                |
-| Clear all text in the input field.               | `Ctrl + C (no Shift)`                     |
-| Delete the previous word.                        | `Ctrl + Backspace`<br />`Cmd + Backspace` |
-| Delete the next word.                            | `Ctrl + Delete`<br />`Cmd + Delete`       |
-| Delete the character to the left.                | `Backspace`                               |
-| Delete the character to the right.               | `Delete`<br />`Ctrl + D`                  |
-| Undo the most recent text edit.                  | `Ctrl + Z (no Shift)`                     |
-| Redo the most recent undone text edit.           | `Ctrl + Shift + Z`                        |
+| Action                                           | Keys                                                      |
+| ------------------------------------------------ | --------------------------------------------------------- |
+| Delete from the cursor to the end of the line.   | `Ctrl + K`                                                |
+| Delete from the cursor to the start of the line. | `Ctrl + U`                                                |
+| Clear all text in the input field.               | `Ctrl + C (no Shift)`                                     |
+| Delete the previous word.                        | `Ctrl + W`<br />`Ctrl + Backspace`<br />`Cmd + Backspace` |
+| Delete the next word.                            | `Ctrl + Delete`<br />`Cmd + Delete`                       |
+| Delete the character to the left.                | `Backspace`<br />`Ctrl + H`                               |
+| Delete the character to the right.               | `Delete`<br />`Ctrl + D`                                  |
+| Undo the most recent text edit.                  | `Ctrl + Z (no Shift)`                                     |
+| Redo the most recent undone text edit.           | `Ctrl + Shift + Z`                                        |
 
 ## Scrolling
 
@@ -116,13 +116,13 @@ Default keyboard shortcuts for editing, navigation, and UI control.
 | Toggle focus out of the interactive shell and into LLxprt input.                                 | `Tab (no Shift)`<br />`Shift + Tab` |
 | Clear the terminal screen and redraw the UI.                                                     | `Ctrl + L`                          |
 | Refresh keypress handling.                                                                       | `Ctrl + Shift + R`                  |
-| Toggle between Model-only and All transcript views.                                              | `Ctrl + W`                          |
+| Toggle between Model-only and All transcript views (alternate buffer).                           | `F12`                               |
 
 ## Todo Dialog
 
 | Action                             | Keys       |
 | ---------------------------------- | ---------- |
-| Toggle the TODO dialog visibility. | `Ctrl + H` |
+| Toggle the TODO dialog visibility. | `F10`      |
 | Toggle tool descriptions display.  | `Ctrl + T` |
 
 ## Queued Messages

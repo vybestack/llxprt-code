@@ -1,0 +1,8 @@
+{
+  "ui": {
+    "theme": "Green Screen",
+    "useAlternateBuffer": true,
+    "incrementalRendering": true,
+    "enableMouseEvents": true
+  }
+}

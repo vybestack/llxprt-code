@@ -5,8 +5,15 @@
  */
 
 import type React from 'react';
-import { useEffect, useState, useMemo, useCallback } from 'react';
-import { Box, Text } from 'ink';
+import {
+  useEffect,
+  useState,
+  useMemo,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+} from 'react';
+import { Box, Text, measureElement, type DOMElement } from 'ink';
 import { DiffRenderer } from './DiffRenderer.js';
 import { RenderInline } from '../../utils/InlineMarkdownRenderer.js';
 import {
@@ -506,6 +513,7 @@ function useConfirmationContent(
   isDiffingEnabled: boolean | null,
   availableTerminalHeight: number | undefined,
   terminalWidth: number,
+  { boundExecBody, isFocused }: { boundExecBody: boolean; isFocused: boolean },
 ): {
   question: string;
   bodyContent: React.ReactNode | null;
@@ -530,12 +538,25 @@ function useConfirmationContent(
       options.length,
     );
 
-    const bodyContent = buildBodyContent(
+    const body = buildBodyContent(
       confirmationDetails,
       terminalWidth,
       availableBodyContentHeight,
       isAlternateBuffer,
     );
+    const bodyContent =
+      boundExecBody &&
+      confirmationDetails.type === 'exec' &&
+      availableBodyContentHeight !== undefined ? (
+        <ScrollableExecBody
+          maxHeight={availableBodyContentHeight}
+          isFocused={isFocused}
+        >
+          {body}
+        </ScrollableExecBody>
+      ) : (
+        body
+      );
 
     return { question, bodyContent, options };
   }, [
@@ -547,6 +568,8 @@ function useConfirmationContent(
     terminalWidth,
     isAlternateBuffer,
     allowPermanentApproval,
+    boundExecBody,
+    isFocused,
   ]);
 }
 
@@ -581,6 +604,7 @@ export interface ToolConfirmationMessageProps {
 
   isFocused?: boolean;
   availableTerminalHeight?: number;
+  boundExecBody?: boolean;
   terminalWidth: number;
 }
 
@@ -619,6 +643,7 @@ export const ToolConfirmationMessage: React.FC<
   resolveIdeDiff,
   isFocused = true,
   availableTerminalHeight,
+  boundExecBody = false,
   terminalWidth,
 }) => {
   const { onConfirm } = confirmationDetails;
@@ -659,6 +684,7 @@ export const ToolConfirmationMessage: React.FC<
     isDiffingEnabled,
     availableTerminalHeight,
     terminalWidth,
+    { boundExecBody, isFocused },
   );
 
   if (
@@ -686,6 +712,64 @@ export const ToolConfirmationMessage: React.FC<
     </Box>
   );
 };
+
+function ScrollableExecBody({
+  children,
+  maxHeight,
+  isFocused,
+}: React.PropsWithChildren<{
+  maxHeight: number;
+  isFocused: boolean;
+}>): React.ReactNode {
+  const contentRef = useRef<DOMElement>(null);
+  const [contentHeight, setContentHeight] = useState(0);
+  const [scrollTop, setScrollTop] = useState(0);
+  const overflowing = contentHeight > maxHeight;
+  const viewportHeight = overflowing ? Math.max(1, maxHeight - 1) : maxHeight;
+  const maxScrollTop = Math.max(0, contentHeight - viewportHeight);
+
+  useLayoutEffect(() => {
+    if (contentRef.current) {
+      setContentHeight(measureElement(contentRef.current).height);
+    }
+  }, [children]);
+
+  useKeypress(
+    (key) => {
+      if (key.sequence !== '[' && key.sequence !== ']') return;
+      const delta = key.sequence === '[' ? -viewportHeight : viewportHeight;
+      setScrollTop((top) =>
+        Math.max(
+          0,
+          Math.min(maxScrollTop, Math.min(top, maxScrollTop) + delta),
+        ),
+      );
+    },
+    { isActive: isFocused && overflowing },
+  );
+
+  return (
+    <Box flexDirection="column" flexShrink={0}>
+      <Box
+        maxHeight={viewportHeight}
+        flexDirection="column"
+        flexShrink={0}
+        overflowY="scroll"
+        paddingRight={1}
+        scrollTop={Math.min(scrollTop, maxScrollTop)}
+      >
+        <Box ref={contentRef} flexDirection="column" flexShrink={0}>
+          {children}
+        </Box>
+      </Box>
+      {overflowing && (
+        <Text color={theme.text.secondary} wrap="truncate">
+          [ / ] to scroll command details
+        </Text>
+      )}
+    </Box>
+  );
+}
 
 function ModifyingConfirmation({
   terminalWidth,

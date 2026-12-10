@@ -18,13 +18,13 @@ export function createHelpCommand(
     description: 'for help on LLxprt Code',
     kind: CommandKind.BUILT_IN,
     autoExecute: true,
-    action: async () => {
+    action: async ({ ui }) => {
       const helpItem = {
         type: MessageType.HELP,
         timestamp: new Date(),
       };
-
       addItem(helpItem);
+      ui.onHistoryOutput?.(MessageType.HELP);
     },
   };
 }

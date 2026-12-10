@@ -159,6 +159,18 @@ afterAll(() => {
 
 describe('Interactive UI (tmux harness)', () => {
   runTmuxE2E(
+    'switching transcript tabs replaces tool output in the alternate buffer',
+    () => {
+      const result = runHarness(
+        'tmux-script.issue4156-transcript-tabs.llxprt.json',
+        'issue4156-transcript-tabs',
+      );
+      assertHarnessSuccess(result);
+    },
+    300_000,
+  );
+
+  runTmuxE2E(
     'clean startup renders a non-blank first frame with the composer',
     () => {
       const result = runHarness(

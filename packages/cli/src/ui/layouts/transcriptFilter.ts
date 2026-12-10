@@ -12,7 +12,9 @@ import type { TranscriptViewMode } from '../stores/terminal/terminalStore.js';
  * Model-only mode keeps AI responses (gemini, gemini_content) and hides
  * everything else (tool calls, user input, info, errors, etc.).
  */
-function isModelVisible(item: HistoryItemWithoutId): boolean {
+export function isModelVisible(
+  item: Pick<HistoryItemWithoutId, 'type'>,
+): boolean {
   return item.type === 'gemini' || item.type === 'gemini_content';
 }
 

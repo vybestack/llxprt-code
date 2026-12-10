@@ -32,6 +32,7 @@ describe('createTerminalStore', () => {
       isQueuedMessagesPanelCollapsed: false,
       showDebugProfiler: false,
       transcriptViewMode: 'model',
+      commandOutputHidden: false,
       terminalBackgroundColor: undefined,
       shellModeActive: false,
       showEscapePrompt: false,

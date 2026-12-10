@@ -84,20 +84,20 @@ const CTRL_BRACKET_KEY: Key = {
   sequence: ']',
 };
 
-const CTRL_H_KEY: Key = {
-  ctrl: true,
+const F10_KEY: Key = {
+  ctrl: false,
   meta: false,
   shift: false,
-  name: 'h',
-  sequence: 'h',
+  name: 'f10',
+  sequence: '\u001b[21~',
 };
 
-const CTRL_W_KEY: Key = {
-  ctrl: true,
+const F12_KEY: Key = {
+  ctrl: false,
   meta: false,
   shift: false,
-  name: 'w',
-  sequence: 'w',
+  name: 'f12',
+  sequence: '\u001b[24~',
 };
 
 const ctrlKey = (name: string, sequence = name): Key => ({
@@ -556,7 +556,7 @@ describe('useKeybindings', () => {
       expect(harness.setIsTodoPanelCollapsed).not.toHaveBeenCalled();
     });
 
-    it('Ctrl+H toggles todo panel', () => {
+    it('F10 toggles todo panel', () => {
       const harness = createHarness();
 
       renderUseKeybindings(harness);
@@ -564,27 +564,42 @@ describe('useKeybindings', () => {
       const handler = getRegisteredHandler();
 
       act(() => {
-        handler(CTRL_H_KEY);
+        handler(F10_KEY);
       });
 
       expect(harness.setIsTodoPanelCollapsed).toHaveBeenCalledWith(true);
       expect(harness.setIsQueuedMessagesPanelCollapsed).not.toHaveBeenCalled();
     });
 
-    it('Ctrl+W toggles transcript view mode', () => {
+    it('F12 toggles transcript view mode in the alternate buffer', () => {
       const harness = createHarness();
 
-      renderUseKeybindings(harness);
+      renderUseKeybindings(harness, {
+        copyMode: {
+          copyModeEnabled: false,
+          setCopyModeEnabled: harness.setCopyModeEnabled,
+          useAlternateBuffer: true,
+        },
+      });
 
       const handler = getRegisteredHandler();
 
       act(() => {
-        handler(CTRL_W_KEY);
+        handler(F12_KEY);
       });
 
       expect(harness.toggleTranscriptViewMode).toHaveBeenCalledTimes(1);
       expect(harness.setIsTodoPanelCollapsed).not.toHaveBeenCalled();
       expect(harness.setIsQueuedMessagesPanelCollapsed).not.toHaveBeenCalled();
+    });
+
+    it('leaves the transcript unchanged on F12 in the standard buffer', () => {
+      const harness = createHarness();
+      renderUseKeybindings(harness);
+
+      act(() => getRegisteredHandler()(F12_KEY));
+
+      expect(harness.toggleTranscriptViewMode).not.toHaveBeenCalled();
     });
   });
 });
