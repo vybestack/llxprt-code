@@ -4,11 +4,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback } from 'react';
+import { createContext, useCallback, useContext } from 'react';
 import type React from 'react';
 import { useKeypress } from '../hooks/useKeypress.js';
 import { ShellExecutionService } from '@vybestack/llxprt-code-core';
 import { keyToAnsi, type Key } from '../hooks/keyToAnsi.js';
+import { Command, keyMatchers } from '../keyMatchers.js';
+
+export const ShellTranscriptInputContext = createContext(false);
 
 export interface ShellInputPromptProps {
   activeShellPtyId: number | null;
@@ -19,9 +22,15 @@ export const ShellInputPrompt: React.FC<ShellInputPromptProps> = ({
   activeShellPtyId,
   focus = true,
 }) => {
+  const reserveTranscriptToggle = useContext(ShellTranscriptInputContext);
   const handleInput = useCallback(
     (key: Key) => {
-      if (!focus) {
+      if (
+        !focus ||
+        keyMatchers[Command.TOGGLE_TODO_DIALOG](key) ||
+        (reserveTranscriptToggle &&
+          keyMatchers[Command.TOGGLE_TRANSCRIPT_VIEW](key))
+      ) {
         return;
       }
       const targetPtyId =
@@ -49,7 +58,7 @@ export const ShellInputPrompt: React.FC<ShellInputPromptProps> = ({
         ShellExecutionService.writeToPty(ptyId, ansiSequence);
       }
     },
-    [focus, activeShellPtyId],
+    [focus, activeShellPtyId, reserveTranscriptToggle],
   );
 
   useKeypress(handleInput, { isActive: focus });

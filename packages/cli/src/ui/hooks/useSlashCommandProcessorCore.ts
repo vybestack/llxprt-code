@@ -102,7 +102,7 @@ import type {
   SlashCommandProcessorResult,
 } from '../types.js';
 import type { LoadedSettings } from '../../config/settings.js';
-import type { SlashCommand } from '../commands/types.js';
+import type { CommandContext, SlashCommand } from '../commands/types.js';
 import type { ExtensionUpdateState } from '../state/extensions.js';
 import { type SlashCommandHandlerDeps } from './slashCommandHandlers.js';
 import {
@@ -130,6 +130,7 @@ export type SlashCommandProcessorCoreResult = {
     oneTimeShellAllowlist?: Set<string>,
     overwriteConfirmed?: boolean,
     addToHistory?: boolean,
+    onHistoryOutput?: CommandContext['ui']['onHistoryOutput'],
   ) => Promise<SlashCommandProcessorResult | false>;
   slashCommands: readonly SlashCommand[] | undefined;
   pendingHistoryItems: HistoryItemWithoutId[];

@@ -13,6 +13,7 @@ import { useStoreSelector } from '../stores/useStoreSelector.js';
 import { SemanticColors } from '../colors.js';
 import { useMouseClick } from '../hooks/useMouseClick.js';
 import { isMouseEventsActive } from '../utils/mouse.js';
+import { Command, getDefaultKeyBindingHint } from '../../config/keyBindings.js';
 
 const ACTIVE_INDICATOR = '◉';
 const INACTIVE_INDICATOR = ' ';
@@ -36,6 +37,10 @@ export function TranscriptTabs(): React.ReactElement {
   const transcriptViewMode = useStoreSelector(
     store,
     (s) => s.transcriptViewMode,
+  );
+  const commandOutputHidden = useStoreSelector(
+    store,
+    (s) => s.commandOutputHidden,
   );
 
   useMouseClick(
@@ -95,6 +100,17 @@ export function TranscriptTabs(): React.ReactElement {
       >
         {allIndicator} All
       </Text>
+      {isModelActive && commandOutputHidden && (
+        <Box marginLeft={3}>
+          <Text color={SemanticColors.text.accent}>
+            Command output is in All (
+            {getDefaultKeyBindingHint(
+              Command.TOGGLE_TRANSCRIPT_VIEW,
+            ).toUpperCase()}
+            ).
+          </Text>
+        </Box>
+      )}
     </Box>
   );
 }

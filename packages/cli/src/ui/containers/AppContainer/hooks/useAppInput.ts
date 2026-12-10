@@ -39,6 +39,7 @@ import { useTextBuffer } from '../../../components/shared/text-buffer.js';
 import { useInputHistoryStore } from '../../../hooks/useInputHistoryStore.js';
 import { shouldClearTodos } from '../../../hooks/useTodoPausePreserver.js';
 import { type HistoryItem } from '../../../types.js';
+import { isModelVisible } from '../../../layouts/transcriptFilter.js';
 import { submitOAuthCode } from '../../../oauth-submission.js';
 import type { PromptTextGenerator } from '../../../hooks/usePromptCompletion.js';
 import type { EditorType } from '@vybestack/llxprt-code-core';
@@ -283,7 +284,17 @@ function useStreamInteraction(
   // narrow selector; commands come straight from the store.
   const history = useStoreSelector(p.turnStore.store, (s) => s.history);
   const { addItem, removeItems } = p.turnStore.commands;
-  const handleSlashCommand = core.handleSlashCommand;
+  const { handleSlashCommand } = core;
+  const { setCommandOutputHidden } = p.terminalStore.commands;
+  const handleSubmittedSlashCommand = useCallback(
+    (query: Parameters<typeof handleSlashCommand>[0]) => {
+      setCommandOutputHidden(false);
+      return handleSlashCommand(query, undefined, undefined, true, (type) => {
+        if (!isModelVisible({ type })) setCommandOutputHidden(true);
+      });
+    },
+    [handleSlashCommand, setCommandOutputHidden],
+  );
   const setDebugMessage = p.settingsStore.commands.setDebugMessage;
   const performMemoryRefresh = useMemoryRefreshAction({
     refreshMemory: p.refreshMemory,
@@ -305,7 +316,7 @@ function useStreamInteraction(
       addItem,
       settings,
       onDebugMessage: setDebugMessage,
-      handleSlashCommand,
+      handleSlashCommand: handleSubmittedSlashCommand,
       shellModeActive,
       getPreferredEditor: core.getPreferredEditor,
       onAuthError: core.onAuthError,

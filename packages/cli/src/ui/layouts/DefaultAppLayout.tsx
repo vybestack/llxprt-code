@@ -19,19 +19,21 @@ import { useStoreSelector } from '../stores/useStoreSelector.js';
 import { StreamingContext } from '../contexts/StreamingContext.js';
 import { AppHeader } from '../components/AppHeader.js';
 import { HistoryItemDisplay } from '../components/HistoryItemDisplay.js';
+import { ToolConfirmationMessage } from '../components/messages/ToolConfirmationMessage.js';
+import { InlineToolApprovalContext } from '../components/messages/ToolGroupMessage.js';
 import { SemanticColors } from '../colors.js';
-import { ScrollableList } from '../components/shared/ScrollableList.js';
-import { SCROLL_TO_ITEM_END } from '../components/shared/VirtualizedList.js';
+import { TranscriptScroll } from './TranscriptScroll.js';
 import {
-  renderScrollableMainContentItem,
-  keyExtractorScrollableMainContentItem,
-  estimateScrollableMainContentItemHeight,
+  findFocusedTranscriptShell,
+  FocusedTranscriptShell,
+  withoutFocusedPendingShell,
+} from '../components/FocusedTranscriptShell.js';
+import {
   useHasActiveDialog,
   useScrollableContent,
   usePendingElement,
   QuittingDisplay,
   type LayoutRuntime,
-  type ScrollableMainContentItem,
 } from './DefaultAppLayoutHelpers.js';
 import {
   ComposerRegion,
@@ -39,7 +41,11 @@ import {
   DialogRegion,
   PanelsRegion,
 } from './DefaultAppLayoutRegions.js';
-import type { HistoryItem, HistoryItemWithoutId } from '../types.js';
+import {
+  ToolCallStatus,
+  type HistoryItem,
+  type HistoryItemWithoutId,
+} from '../types.js';
 import { themeManager } from '../themes/theme-manager.js';
 import { TranscriptTabs } from '../components/TranscriptTabs.js';
 import {
@@ -189,7 +195,7 @@ function LayoutStructure(props: LayoutStructureProps) {
     <StreamingBoundary>
       <QuittingBoundary {...props}>
         <LayoutFrame {...props}>
-          <TranscriptTabs />
+          {usesAlternateBuffer(props) && <TranscriptTabs />}
           <TranscriptRegion {...props} />
           <Box
             flexDirection="column"
@@ -213,31 +219,18 @@ const MemoizedLayoutStructure = React.memo(LayoutStructure);
 /** Owns transcript identity. Responsive rendering is delegated to its viewport. */
 function TranscriptRegion(props: DefaultAppLayoutProps) {
   const { store } = useTurnStore();
-  const terminalStore = useTerminalStore();
   const history = useStoreSelector(store, (s) => s.history);
   const pendingHistoryItems = useStoreSelector(
     store,
     (s) => s.pendingHistoryItems,
   );
   const staticKey = useStoreSelector(store, (s) => s.staticKey);
-  const transcriptViewMode = useStoreSelector(
-    terminalStore.store,
-    (s) => s.transcriptViewMode,
-  );
+  const transcriptProps = { ...props, history, pendingHistoryItems, staticKey };
 
-  const filteredHistory = filterHistoryByViewMode(history, transcriptViewMode);
-  const filteredPendingItems = filterPendingByViewMode(
-    pendingHistoryItems,
-    transcriptViewMode,
-  );
-
-  return (
-    <TranscriptViewport
-      {...props}
-      history={filteredHistory}
-      pendingHistoryItems={filteredPendingItems}
-      staticKey={staticKey}
-    />
+  return usesAlternateBuffer(props) ? (
+    <AlternateTranscript {...transcriptProps} />
+  ) : (
+    <TranscriptViewport {...transcriptProps} />
   );
 }
 
@@ -279,7 +272,25 @@ function useTranscriptGeometry() {
   };
 }
 
+function useAlternateTranscriptState(history: HistoryItem[]) {
+  const turn = useTurnStore();
+  const historyEpoch = useStoreSelector(turn.store, (s) => s.historyEpoch);
+  const terminal = useTerminalStore();
+  const transcriptViewMode = useStoreSelector(
+    terminal.store,
+    (s) => s.transcriptViewMode,
+  );
+  const filteredHistory = React.useMemo(
+    () => filterHistoryByViewMode(history, transcriptViewMode),
+    [history, transcriptViewMode],
+  );
+  return { historyEpoch, transcriptViewMode, filteredHistory };
+}
+
 function AlternateTranscript(props: TranscriptProps) {
+  const { history, pendingHistoryItems } = props;
+  const { historyEpoch, transcriptViewMode, filteredHistory } =
+    useAlternateTranscriptState(history);
   const {
     terminalWidth,
     terminalHeight,
@@ -290,6 +301,21 @@ function AlternateTranscript(props: TranscriptProps) {
     embeddedShellFocused,
     slashCommands,
   } = useTranscriptGeometry();
+  const focusedShell =
+    findFocusedTranscriptShell(
+      pendingHistoryItems,
+      activeShellPtyId,
+      embeddedShellFocused,
+    ) ??
+    findFocusedTranscriptShell(history, activeShellPtyId, embeddedShellFocused);
+  const filteredPendingItems = React.useMemo(
+    () =>
+      withoutFocusedPendingShell(
+        filterPendingByViewMode(pendingHistoryItems, transcriptViewMode),
+        focusedShell,
+      ),
+    [pendingHistoryItems, transcriptViewMode, focusedShell],
+  );
   const content = useScrollableContent(
     props.readIdeMode,
     props.readIdeDiffingEnabled,
@@ -305,14 +331,78 @@ function AlternateTranscript(props: TranscriptProps) {
     constrainHeight,
     availableHeight,
     props.settings.merged.ui.showTodoPanel ?? true,
-    props.history,
-    props.pendingHistoryItems,
+    filteredHistory,
+    filteredPendingItems,
     props.pendingHistoryItemRef,
     slashCommands,
     activeShellPtyId,
-    embeddedShellFocused,
+    embeddedShellFocused && !focusedShell,
   );
-  return <TranscriptScroll data={content.listItems} />;
+  return (
+    <>
+      <Box flexDirection="column" flexGrow={1} flexBasis={0}>
+        <InlineToolApprovalContext.Provider value={false}>
+          <TranscriptScroll
+            key={historyEpoch}
+            data={content.listItems}
+            mode={transcriptViewMode}
+          />
+        </InlineToolApprovalContext.Provider>
+      </Box>
+      {focusedShell && (
+        <FocusedTranscriptShell
+          key={focusedShell.callId}
+          tool={focusedShell}
+          runtime={props.layoutRuntime}
+          width={mainAreaWidth}
+          height={availableHeight}
+        />
+      )}
+      <AlternateToolApproval
+        {...props}
+        width={mainAreaWidth}
+        height={availableHeight}
+      />
+    </>
+  );
+}
+
+function AlternateToolApproval({
+  pendingHistoryItems,
+  width,
+  height,
+  layoutRuntime,
+  readIdeMode,
+  readIdeDiffingEnabled,
+  subscribeIdeDiffing,
+  resolveIdeDiff,
+}: TranscriptProps & { width: number; height: number }) {
+  const dialogOpen = useHasActiveDialog();
+  for (const item of pendingHistoryItems) {
+    const call =
+      item.type === 'tool_group'
+        ? item.tools.find((tool) => tool.status === ToolCallStatus.Confirming)
+        : undefined;
+    if (!call?.confirmationDetails) continue;
+    return (
+      <Box flexDirection="column" flexShrink={0}>
+        <ToolConfirmationMessage
+          key={call.callId}
+          confirmationDetails={call.confirmationDetails}
+          isTrustedFolder={layoutRuntime.isTrustedFolder()}
+          readIdeMode={readIdeMode}
+          readIdeDiffingEnabled={readIdeDiffingEnabled}
+          subscribeIdeDiffing={subscribeIdeDiffing}
+          resolveIdeDiff={resolveIdeDiff}
+          isFocused={!dialogOpen}
+          terminalWidth={width}
+          availableTerminalHeight={height}
+          boundExecBody
+        />
+      </Box>
+    );
+  }
+  return null;
 }
 
 function TranscriptViewport(props: TranscriptProps) {
@@ -340,7 +430,6 @@ function TranscriptViewport(props: TranscriptProps) {
     activeShellPtyId,
     embeddedShellFocused,
   );
-  if (usesAlternateBuffer(props)) return <AlternateTranscript {...props} />;
   return (
     <>
       <StandardStatic {...props} />
@@ -456,21 +545,6 @@ function StandardStatic(props: TranscriptProps) {
     <Static key={chunk} items={items}>
       {(item) => item}
     </Static>
-  );
-}
-
-function TranscriptScroll({ data }: { data: ScrollableMainContentItem[] }) {
-  const dialogsVisible = useHasActiveDialog();
-  return (
-    <ScrollableList
-      hasFocus={!dialogsVisible}
-      data={data}
-      renderItem={renderScrollableMainContentItem}
-      keyExtractor={keyExtractorScrollableMainContentItem}
-      estimatedItemHeight={estimateScrollableMainContentItemHeight}
-      initialScrollIndex={SCROLL_TO_ITEM_END}
-      initialScrollOffsetInIndex={SCROLL_TO_ITEM_END}
-    />
   );
 }
 

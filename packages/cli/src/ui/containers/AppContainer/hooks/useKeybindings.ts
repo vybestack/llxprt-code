@@ -159,6 +159,7 @@ function handleDisplayKeys(
   display: DisplayKeybindingDeps,
   mcp: McpDeps,
   enteringConstrainHeightMode: boolean,
+  useAlternateBuffer: boolean,
 ): void {
   if (keyMatchers[Command.SHOW_ERROR_DETAILS](key)) {
     display.setShowErrorDetails(!display.showErrorDetails);
@@ -208,7 +209,7 @@ function handleDisplayKeys(
     return;
   }
 
-  if (keyMatchers[Command.TOGGLE_TRANSCRIPT_VIEW](key)) {
+  if (useAlternateBuffer && keyMatchers[Command.TOGGLE_TRANSCRIPT_VIEW](key)) {
     display.toggleTranscriptViewMode();
     return;
   }
@@ -301,7 +302,13 @@ export function useKeybindings(params: UseKeybindingsParams): void {
     }
 
     // Priority 3: Display toggles
-    handleDisplayKeys(key, display, mcp, enteringConstrainHeightMode);
+    handleDisplayKeys(
+      key,
+      display,
+      mcp,
+      enteringConstrainHeightMode,
+      copyMode.useAlternateBuffer,
+    );
 
     // Priority 4: IDE and shell keys
     handleIdeAndShellKeys(key, ideContext, shell);

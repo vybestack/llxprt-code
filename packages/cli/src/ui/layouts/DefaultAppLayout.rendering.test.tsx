@@ -26,10 +26,12 @@ import { createUiSessionOwner } from '../../__tests__/uiSessionOwner.js';
  * the frame exactly when there is static content to show.
  */
 
+import { ToolConfirmationOutcome } from '@vybestack/llxprt-code-tools';
 import { restoreEnv, setEnv } from '@vybestack/llxprt-code-test-utils';
 import { afterEach, describe, expect, it, vi } from 'bun:test';
 import { render } from 'ink-testing-library';
 import type { DOMElement } from 'ink';
+import { act } from 'react';
 
 const realInkModule = {
   ...(await import('../../../test-utils/real-ink.js')),
@@ -97,12 +99,6 @@ void vi.mock('../components/ContextSummaryDisplay.js', () => ({
 void vi.mock('../components/DetailedMessagesDisplay.js', () => ({
   DetailedMessagesDisplay: () => null,
 }));
-void vi.mock('../components/shared/ScrollableList.js', () => ({
-  ScrollableList: () => null,
-}));
-void vi.mock('../components/shared/VirtualizedList.js', () => ({
-  SCROLL_TO_ITEM_END: -1,
-}));
 const { DefaultAppLayout } = await import('./DefaultAppLayout.js');
 import { createDialogStore } from '../stores/dialog/dialogStore.js';
 import { TerminalProvider } from '../stores/terminal/TerminalContext.js';
@@ -118,10 +114,12 @@ import { SettingsContext } from '../contexts/SettingsContext.js';
 import {
   ToolCallStatus,
   type HistoryItem,
+  type HistoryItemWithoutId,
   type IndividualToolCallDisplay,
 } from '../types.js';
 import { ShellCommandDisplayProvider } from '../contexts/ShellCommandDisplayContext.js';
 import { KeypressProvider } from '../contexts/KeypressContext.js';
+import { ScrollProvider } from '../contexts/ScrollProvider.js';
 import { SettingsProfileProvider } from '../stores/settings/SettingsContext.js';
 import { createSettingsProfileStore } from '../stores/settings/settingsStore.js';
 import { VimModeProvider } from '../contexts/VimModeContext.js';
@@ -160,13 +158,18 @@ interface RenderOptions {
   useAlternateBuffer: boolean;
   screenReader?: boolean;
   historyText?: string;
+  history?: HistoryItem[];
+  pendingHistoryItems?: HistoryItemWithoutId[];
   /** Transcript view mode under test; defaults to the store's 'model'. */
   transcriptViewMode?: 'model' | 'all';
+  viewport?: { width: number; height: number; availableHeight: number };
 }
 
 /** What a render exposes to assertions: frame text, geometry, and real Ink refs. */
 interface RenderedLayout {
   frame: string;
+  ink: ReturnType<typeof render>;
+  toggleTranscriptViewMode: () => void;
   lineCount: number;
   mainControlsRef: { current: DOMElement | null };
   rootUiRef: { current: DOMElement | null };
@@ -211,6 +214,7 @@ function createSettings(useAlternateBuffer: boolean) {
         hideContextSummary: false,
         useAlternateBuffer,
       },
+      security: { enablePermanentToolApproval: false },
       hideCWD: false,
       hideSandboxStatus: false,
       hideModelInfo: false,
@@ -223,7 +227,16 @@ async function renderLayout({
   useAlternateBuffer,
   screenReader = false,
   historyText,
+  history = historyText === undefined
+    ? []
+    : [{ id: 1, type: 'user', text: historyText }],
+  pendingHistoryItems = [],
   transcriptViewMode,
+  viewport = {
+    width: 80,
+    height: TERMINAL_HEIGHT,
+    availableHeight: TERMINAL_HEIGHT,
+  },
 }: RenderOptions): Promise<RenderedLayout> {
   const mainControlsRef: { current: DOMElement | null } = { current: null };
   const rootUiRef: { current: DOMElement | null } = { current: null };
@@ -233,79 +246,84 @@ async function renderLayout({
   const configSource = createConfigSource(screenReader);
   const settings = createSettings(useAlternateBuffer) as never;
 
-  // Turn-plane state lives in the TurnStore; only the history content this
-  // suite asserts on is seeded, everything else keeps store defaults.
-  const turnStore = createTurnStore(
-    historyText === undefined
-      ? {}
-      : {
-          history: [{ id: 1, type: 'user', text: historyText } as HistoryItem],
-        },
-  );
+  const turnStore = createTurnStore({ history, pendingHistoryItems });
+  const terminalStore = createTerminalStore({
+    terminalWidth: viewport.width,
+    terminalHeight: viewport.height,
+    mainAreaWidth: viewport.width,
+    inputWidth: viewport.width,
+    suggestionsWidth: 60,
+    isNarrow: false,
+    constrainHeight: false,
+    availableTerminalHeight: viewport.availableHeight,
+    isInputActive: true,
+    transcriptViewMode,
+  });
 
   const uiRuntime = buildUiRuntimeFromSource(
     configSource as never,
     await createUiSessionOwner(),
   );
   const rendered = render(
-    <SettingsProfileProvider store={createSettingsProfileStore()}>
-      <VimModeProvider settings={settings}>
-        {/* Terminal-plane state lives in the TerminalStore; the 80x24
-            seeding mirrors the geometry this suite asserts on. */}
-        <TerminalProvider
-          store={createTerminalStore({
-            terminalWidth: 80,
-            terminalHeight: TERMINAL_HEIGHT,
-            mainAreaWidth: 80,
-            inputWidth: 80,
-            suggestionsWidth: 60,
-            isNarrow: false,
-            constrainHeight: false,
-            availableTerminalHeight: TERMINAL_HEIGHT,
-            isInputActive: true,
-            transcriptViewMode,
-          })}
-        >
-          <MouseProvider mouseEventsEnabled={false}>
-            <TurnProvider store={turnStore}>
-              <DefaultAppLayout
-                readIdeMode={() => false}
-                readIdeDiffingEnabled={() => false}
-                subscribeIdeDiffing={() => () => {}}
-                resolveIdeDiff={async () => {}}
-                readIdeWorkspaceTrust={() => undefined}
-                subscribeIdeWorkspaceTrust={() => () => {}}
-                screenReaderEnabled={uiRuntime.app.getScreenReader()}
-                disableLoadingPhrases={
-                  uiRuntime.app.getAccessibility().disableLoadingPhrases ===
-                  true
-                }
-                debugMode={uiRuntime.app.getDebugMode()}
-                layoutRuntime={buildLayoutRuntimeForTest(
-                  configSource as never,
-                  await createUiSessionOwner(),
-                )}
-                settings={settings}
-                startupWarnings={[]}
-                version={'0.0.0-test'}
-                nightly={false}
-                mainControlsRef={mainControlsRef}
-                rootUiRef={rootUiRef}
-                pendingHistoryItemRef={pendingHistoryItemRef}
-                contextFileNames={[]}
-                updateInfo={null}
-              />
-            </TurnProvider>
-          </MouseProvider>
-        </TerminalProvider>
-      </VimModeProvider>
-    </SettingsProfileProvider>,
+    <SettingsContext.Provider value={settings}>
+      <SettingsProfileProvider store={createSettingsProfileStore()}>
+        <VimModeProvider settings={settings}>
+          <TerminalProvider store={terminalStore}>
+            <MouseProvider mouseEventsEnabled={false}>
+              <KeypressProvider>
+                <ScrollProvider>
+                  <GetEphemeralSettingProvider value={() => undefined}>
+                    <GetWorkspaceDirectoriesProvider value={() => []}>
+                      <ShellCommandDisplayProvider
+                        alwaysDisplayFullShellCommand={false}
+                      >
+                        <TurnProvider store={turnStore}>
+                          <DefaultAppLayout
+                            readIdeMode={() => false}
+                            readIdeDiffingEnabled={() => false}
+                            subscribeIdeDiffing={() => () => {}}
+                            resolveIdeDiff={async () => {}}
+                            readIdeWorkspaceTrust={() => undefined}
+                            subscribeIdeWorkspaceTrust={() => () => {}}
+                            screenReaderEnabled={uiRuntime.app.getScreenReader()}
+                            disableLoadingPhrases={
+                              uiRuntime.app.getAccessibility()
+                                .disableLoadingPhrases === true
+                            }
+                            debugMode={uiRuntime.app.getDebugMode()}
+                            layoutRuntime={buildLayoutRuntimeForTest(
+                              configSource as never,
+                              await createUiSessionOwner(),
+                            )}
+                            settings={settings}
+                            startupWarnings={[]}
+                            version={'0.0.0-test'}
+                            nightly={false}
+                            mainControlsRef={mainControlsRef}
+                            rootUiRef={rootUiRef}
+                            pendingHistoryItemRef={pendingHistoryItemRef}
+                            contextFileNames={[]}
+                            updateInfo={null}
+                          />
+                        </TurnProvider>
+                      </ShellCommandDisplayProvider>
+                    </GetWorkspaceDirectoriesProvider>
+                  </GetEphemeralSettingProvider>
+                </ScrollProvider>
+              </KeypressProvider>
+            </MouseProvider>
+          </TerminalProvider>
+        </VimModeProvider>
+      </SettingsProfileProvider>
+    </SettingsContext.Provider>,
   );
 
   const frame = rendered.lastFrame() ?? '';
 
   return {
     frame,
+    ink: rendered,
+    toggleTranscriptViewMode: terminalStore.commands.toggleTranscriptViewMode,
     lineCount: frame.split('\n').length,
     mainControlsRef,
     rootUiRef,
@@ -335,13 +353,10 @@ describe('DefaultAppLayout rendering', () => {
       const { frame } = await renderLayout({
         useAlternateBuffer: false,
         historyText: HISTORY_SENTINEL,
-        // The default view mode is 'model', which filters user items out of
-        // the transcript. Opt into 'all' so this pre-existing assertion (which
-        // predates the tabbed transcript) still observes committed history.
-        transcriptViewMode: 'all',
       });
 
       expect(frame).toContain(HISTORY_SENTINEL);
+      expect(frame).not.toContain('◉ Model');
     });
 
     it('renders no history content when history is empty', async () => {
@@ -395,225 +410,142 @@ describe('DefaultAppLayout rendering', () => {
     });
   });
 
-  describe('TranscriptRegion filtering', () => {
-    it('shows only gemini items in model mode', async () => {
-      setEnv('LLXPRT_CODE_SUPPRESS_STATIC_HEADER', 'true');
+  describe('transcript tabs', () => {
+    const history: HistoryItem[] = [
+      { id: 1, type: 'gemini', text: 'GEMINI_SENTINEL' },
+      { id: 2, type: 'tool_group', tools: [createToolCall()] },
+    ];
 
-      // Create history with mixed item types
-      const geminiItem: HistoryItem = {
-        id: 1,
-        type: 'gemini',
-        text: 'GEMINI_SENTINEL',
-      } as HistoryItem;
-
-      const toolItem: HistoryItem = {
-        id: 2,
-        type: 'tool_group',
-        tools: [createToolCall()],
-        text: 'TOOL_SENTINEL',
-      } as HistoryItem;
-
-      const turnStore = createTurnStore({
-        history: [geminiItem, toolItem],
-      });
-
-      const mainControlsRef: { current: DOMElement | null } = {
-        current: null,
-      };
-      const rootUiRef: { current: DOMElement | null } = { current: null };
-      const pendingHistoryItemRef: { current: DOMElement | null } = {
-        current: null,
-      };
-      const configSource = createConfigSource(false);
-      const settings = createSettings(false) as never;
-
-      const uiRuntime = buildUiRuntimeFromSource(
-        configSource as never,
-        await createUiSessionOwner(),
-      );
-
-      // Create store with model mode (default)
-      const terminalStore = createTerminalStore({
-        terminalWidth: 80,
-        terminalHeight: TERMINAL_HEIGHT,
-        mainAreaWidth: 80,
-        inputWidth: 80,
-        suggestionsWidth: 60,
-        isNarrow: false,
-        constrainHeight: false,
-        availableTerminalHeight: TERMINAL_HEIGHT,
-        isInputActive: true,
+    it('shows model output and hides tool results in Model', async () => {
+      const { frame } = await renderLayout({
+        useAlternateBuffer: true,
         transcriptViewMode: 'model',
+        history,
       });
-
-      const rendered = render(
-        <KeypressProvider>
-          <SettingsContext.Provider value={settings}>
-            <SettingsProfileProvider store={createSettingsProfileStore()}>
-              <VimModeProvider settings={settings}>
-                <TerminalProvider store={terminalStore}>
-                  <MouseProvider mouseEventsEnabled={true}>
-                    <TurnProvider store={turnStore}>
-                      <GetEphemeralSettingProvider value={() => undefined}>
-                        <GetWorkspaceDirectoriesProvider value={() => []}>
-                          <ShellCommandDisplayProvider
-                            alwaysDisplayFullShellCommand={false}
-                          >
-                            <DefaultAppLayout
-                              readIdeMode={() => false}
-                              readIdeDiffingEnabled={() => false}
-                              subscribeIdeDiffing={() => () => {}}
-                              resolveIdeDiff={async () => {}}
-                              readIdeWorkspaceTrust={() => undefined}
-                              subscribeIdeWorkspaceTrust={() => () => {}}
-                              screenReaderEnabled={uiRuntime.app.getScreenReader()}
-                              disableLoadingPhrases={
-                                uiRuntime.app.getAccessibility()
-                                  .disableLoadingPhrases === true
-                              }
-                              debugMode={uiRuntime.app.getDebugMode()}
-                              layoutRuntime={buildLayoutRuntimeForTest(
-                                configSource as never,
-                                await createUiSessionOwner(),
-                              )}
-                              settings={settings}
-                              startupWarnings={[]}
-                              version={'0.0.0-test'}
-                              nightly={false}
-                              mainControlsRef={mainControlsRef}
-                              rootUiRef={rootUiRef}
-                              pendingHistoryItemRef={pendingHistoryItemRef}
-                              contextFileNames={[]}
-                              updateInfo={null}
-                            />
-                          </ShellCommandDisplayProvider>
-                        </GetWorkspaceDirectoriesProvider>
-                      </GetEphemeralSettingProvider>
-                    </TurnProvider>
-                  </MouseProvider>
-                </TerminalProvider>
-              </VimModeProvider>
-            </SettingsProfileProvider>
-          </SettingsContext.Provider>
-        </KeypressProvider>,
-      );
-
-      const frame = rendered.lastFrame() ?? '';
-
-      // In model mode, gemini items should be present
+      expect(frame).toContain('◉ Model');
       expect(frame).toContain('GEMINI_SENTINEL');
-      // In model mode, tool_group items should be filtered out
-      expect(frame).not.toContain('TOOL_SENTINEL');
+      expect(frame).not.toContain(TOOL_SENTINEL);
     });
 
-    it('shows all items in all mode', async () => {
-      setEnv('LLXPRT_CODE_SUPPRESS_STATIC_HEADER', 'true');
-
-      // Create history with mixed item types
-      const geminiItem: HistoryItem = {
-        id: 1,
-        type: 'gemini',
-        text: 'GEMINI_SENTINEL',
-      } as HistoryItem;
-
-      const toolItem: HistoryItem = {
-        id: 2,
-        type: 'tool_group',
-        tools: [createToolCall()],
-        text: 'TOOL_SENTINEL',
-      } as HistoryItem;
-
-      const turnStore = createTurnStore({
-        history: [geminiItem, toolItem],
-      });
-
-      const mainControlsRef: { current: DOMElement | null } = {
-        current: null,
-      };
-      const rootUiRef: { current: DOMElement | null } = { current: null };
-      const pendingHistoryItemRef: { current: DOMElement | null } = {
-        current: null,
-      };
-      const configSource = createConfigSource(false);
-      const settings = createSettings(false) as never;
-
-      const uiRuntime = buildUiRuntimeFromSource(
-        configSource as never,
-        await createUiSessionOwner(),
-      );
-
-      // Create store with all mode
-      const terminalStore = createTerminalStore({
-        terminalWidth: 80,
-        terminalHeight: TERMINAL_HEIGHT,
-        mainAreaWidth: 80,
-        inputWidth: 80,
-        suggestionsWidth: 60,
-        isNarrow: false,
-        constrainHeight: false,
-        availableTerminalHeight: TERMINAL_HEIGHT,
-        isInputActive: true,
+    it('shows the same model output and the tool result in All', async () => {
+      const { frame } = await renderLayout({
+        useAlternateBuffer: true,
         transcriptViewMode: 'all',
+        history,
       });
-
-      const rendered = render(
-        <KeypressProvider>
-          <SettingsContext.Provider value={settings}>
-            <SettingsProfileProvider store={createSettingsProfileStore()}>
-              <VimModeProvider settings={settings}>
-                <TerminalProvider store={terminalStore}>
-                  <MouseProvider mouseEventsEnabled={true}>
-                    <TurnProvider store={turnStore}>
-                      <GetEphemeralSettingProvider value={() => undefined}>
-                        <GetWorkspaceDirectoriesProvider value={() => []}>
-                          <ShellCommandDisplayProvider
-                            alwaysDisplayFullShellCommand={false}
-                          >
-                            <DefaultAppLayout
-                              readIdeMode={() => false}
-                              readIdeDiffingEnabled={() => false}
-                              subscribeIdeDiffing={() => () => {}}
-                              resolveIdeDiff={async () => {}}
-                              readIdeWorkspaceTrust={() => undefined}
-                              subscribeIdeWorkspaceTrust={() => () => {}}
-                              screenReaderEnabled={uiRuntime.app.getScreenReader()}
-                              disableLoadingPhrases={
-                                uiRuntime.app.getAccessibility()
-                                  .disableLoadingPhrases === true
-                              }
-                              debugMode={uiRuntime.app.getDebugMode()}
-                              layoutRuntime={buildLayoutRuntimeForTest(
-                                configSource as never,
-                                await createUiSessionOwner(),
-                              )}
-                              settings={settings}
-                              startupWarnings={[]}
-                              version={'0.0.0-test'}
-                              nightly={false}
-                              mainControlsRef={mainControlsRef}
-                              rootUiRef={rootUiRef}
-                              pendingHistoryItemRef={pendingHistoryItemRef}
-                              contextFileNames={[]}
-                              updateInfo={null}
-                            />
-                          </ShellCommandDisplayProvider>
-                        </GetWorkspaceDirectoriesProvider>
-                      </GetEphemeralSettingProvider>
-                    </TurnProvider>
-                  </MouseProvider>
-                </TerminalProvider>
-              </VimModeProvider>
-            </SettingsProfileProvider>
-          </SettingsContext.Provider>
-        </KeypressProvider>,
-      );
-
-      const frame = rendered.lastFrame() ?? '';
-
-      // In all mode, all items should be present. The tool item renders its
-      // tool call's resultDisplay (the sentinel), not the item's own `text`.
+      expect(frame).toContain('◉ All');
       expect(frame).toContain('GEMINI_SENTINEL');
       expect(frame).toContain(TOOL_SENTINEL);
+    });
+
+    it('keeps a pending approval visible without showing the tool result in Model', async () => {
+      const { frame } = await renderLayout({
+        useAlternateBuffer: true,
+        transcriptViewMode: 'model',
+        pendingHistoryItems: [
+          {
+            type: 'tool_group',
+            tools: [
+              createToolCall({
+                status: ToolCallStatus.Confirming,
+                confirmationDetails: {
+                  type: 'info',
+                  title: 'Activate approval fixture',
+                  prompt: 'Allow this fixture operation?',
+                  onConfirm: async () => {},
+                },
+              }),
+            ],
+          },
+        ],
+      });
+      expect(frame).toContain('Allow this fixture operation?');
+      expect(frame).toContain('Allow once');
+      expect(frame).not.toContain(TOOL_SENTINEL);
+    });
+
+    it('keeps one set of choices visible for a long exec approval across tabs', async () => {
+      const outcomes: ToolConfirmationOutcome[] = [];
+      const expectOneSetOfChoices = (frame: string) => {
+        for (const choice of [
+          'Allow once',
+          'Allow for this session',
+          'No, suggest changes (esc)',
+        ]) {
+          expect(frame.split(choice)).toHaveLength(2);
+        }
+      };
+      const command = [
+        `echo exec-start-${'x'.repeat(140)}-wrapped-tail`,
+        ...Array.from({ length: 24 }, (_, index) => `echo detail-${index}`),
+        'echo exec-end',
+      ].join('\n');
+      const { frame, ink, toggleTranscriptViewMode } = await renderLayout({
+        useAlternateBuffer: true,
+        transcriptViewMode: 'model',
+        viewport: { width: 60, height: 18, availableHeight: 13 },
+        pendingHistoryItems: [
+          {
+            type: 'tool_group',
+            tools: [
+              createToolCall({
+                status: ToolCallStatus.Confirming,
+                confirmationDetails: {
+                  type: 'exec',
+                  title: 'Run command',
+                  command,
+                  rootCommand: 'echo',
+                  rootCommands: ['echo'],
+                  onConfirm: async (outcome) => {
+                    outcomes.push(outcome);
+                  },
+                },
+              }),
+            ],
+          },
+        ],
+      });
+      try {
+        expect(frame).toContain('◉ Model');
+        expectOneSetOfChoices(frame);
+        expect(frame).not.toContain('test-tool');
+        expect(frame).toContain('exec-start');
+        expect(frame).toContain('[ / ]');
+        expect(frame).not.toContain('exec-end');
+
+        const inspected = [frame];
+        for (let page = 0; page < 30; page++) {
+          await act(async () => ink.stdin.write(']'));
+          const nextFrame = ink.lastFrame() ?? '';
+          expectOneSetOfChoices(nextFrame);
+          inspected.push(nextFrame);
+          if (nextFrame.includes('exec-end')) break;
+        }
+        const viewedCommand = inspected.join('\n');
+        expect(viewedCommand).toContain('wrapped-tail');
+        const viewedDetails = new Set(
+          viewedCommand.match(/^echo detail-\d+\b/gm),
+        );
+        for (let index = 0; index < 24; index++) {
+          expect(viewedDetails).toContain(`echo detail-${index}`);
+        }
+        expect(inspected.at(-1)).toContain('exec-end');
+
+        act(toggleTranscriptViewMode);
+        const allFrame = ink.lastFrame() ?? '';
+        expect(allFrame).toContain('◉ All');
+        expectOneSetOfChoices(allFrame);
+        expect(allFrame).toContain('exec-end');
+        expect(allFrame).toContain('[ / ]');
+        expect(allFrame).toContain('test-tool');
+
+        await act(async () => ink.stdin.write('['));
+        expect(ink.lastFrame()).not.toContain('exec-end');
+        await act(async () => ink.stdin.write('\r'));
+        expect(outcomes).toStrictEqual([ToolConfirmationOutcome.ProceedOnce]);
+      } finally {
+        act(() => ink.unmount());
+      }
     });
   });
 });

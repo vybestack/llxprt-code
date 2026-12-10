@@ -14,6 +14,7 @@ import {
 } from 'react';
 import type React from 'react';
 import { VirtualizedList, type VirtualizedListRef } from './VirtualizedList.js';
+import type { VirtualizedListProps } from './VirtualizedList.types.js';
 import { useScrollable } from '../../contexts/ScrollProvider.js';
 import { Box, type DOMElement } from 'ink';
 import { useKeypress, type Key } from '../../hooks/useKeypress.js';
@@ -22,16 +23,8 @@ import { useAnimatedScrollbar } from '../../hooks/useAnimatedScrollbar.js';
 
 const ANIMATION_FRAME_DURATION_MS = 33;
 
-type VirtualizedListProps<T> = {
-  data: T[];
-  renderItem: (info: { item: T; index: number }) => React.ReactElement;
-  estimatedItemHeight: (index: number) => number;
-  keyExtractor: (item: T, index: number) => string;
-  initialScrollIndex?: number;
-  initialScrollOffsetInIndex?: number;
-};
-
-interface ScrollableListProps<T> extends VirtualizedListProps<T> {
+interface ScrollableListProps<T>
+  extends Omit<VirtualizedListProps<T>, 'scrollbarThumbColor'> {
   hasFocus: boolean;
 }
 
