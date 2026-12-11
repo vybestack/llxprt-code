@@ -32,7 +32,7 @@ function line(text: string): {
 }
 
 runTmux(
-  'keeps a live PTY receiving complete lines across F12 switches and F10',
+  'keeps a live PTY receiving complete lines across F6 switches and F10',
   () => {
     const root = join(import.meta.dir, '../..');
     const artifacts = process.env.LLXPRT_TMUX_ARTIFACT_DIR ?? tmpdir();
@@ -103,17 +103,17 @@ runTmux(
           screen('First: <alpha-4156>'),
           screen('Focused'),
           screen('◉ Model'),
-          key('F12'),
+          key('F6'),
           screen('◉ All'),
           screen('First: <alpha-4156>'),
           screen('Focused'),
-          key('F12'),
+          key('F6'),
           screen('◉ Model'),
           screen('Focused'),
           key('F10'),
           line('beta-4156'),
           screen('shell mode enabled'),
-          key('F12'),
+          key('F6'),
           screen('◉ All'),
           screen('Second: <beta-4156>'),
           key('!'),

@@ -736,6 +736,7 @@ function ScrollableExecBody({
 
   useKeypress(
     (key) => {
+      if (key.name === 'paste') return;
       if (key.sequence !== '[' && key.sequence !== ']') return;
       const delta = key.sequence === '[' ? -viewportHeight : viewportHeight;
       setScrollTop((top) =>

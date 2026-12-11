@@ -332,8 +332,12 @@ describe('keyMatchers', () => {
     },
     {
       command: Command.TOGGLE_TRANSCRIPT_VIEW,
-      positive: [createKey('f12')],
-      negative: [createKey('w', { ctrl: true }), createKey('f10')],
+      positive: [createKey('f6')],
+      negative: [
+        createKey('w', { ctrl: true }),
+        createKey('f10'),
+        createKey('f12'),
+      ],
     },
     {
       command: Command.SHOW_IDE_CONTEXT_DETAIL,

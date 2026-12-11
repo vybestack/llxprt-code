@@ -15,7 +15,7 @@ The default alternate-buffer UI has two tabs:
 - **Model** is the default. It keeps model and thinking transcript rows. An active approval is surfaced separately, rather than hidden with other non-model rows.
 - **All** shows the complete transcript.
 
-F12 switches between Model and All. F10 toggles the todo panel. These bindings leave the existing Ctrl+W and Ctrl+H editing aliases unchanged.
+F6 switches between Model and All. F10 toggles the todo panel. These bindings leave the existing Ctrl+W and Ctrl+H editing aliases unchanged.
 
 Each tab has one session-local bookmark. A bookmark records an item key and an intra-item offset, or follows the tail when the view is at the end. Bookmarks reset when the history epoch changes.
 
@@ -31,19 +31,19 @@ The tabbed view is specific to the alternate-buffer UI. The Model filter retains
 
 Tab selection is a view operation. Scroll position is tracked locally for each tab during the session, using the history item's key and the offset within that item. When the view follows the transcript tail, that state is recorded as tail-following. A history epoch change clears the bookmarks because item identity and position may no longer be valid.
 
-F12 switches transcript tabs in the alternate buffer. F10 toggles the todo panel in both buffers. Neither shortcut changes the Ctrl+W or Ctrl+H editing bindings.
+F6 switches transcript tabs in the alternate buffer. F10 toggles the todo panel in both buffers. Neither shortcut changes the Ctrl+W or Ctrl+H editing bindings.
 
 ## Regression coverage
 
 The working tree includes regression coverage for:
 
-- The real key parser and F12/F10 handling, including preservation of Ctrl+W and Ctrl+H editing aliases.
+- The real key parser and F6/F10 handling, including preservation of Ctrl+W and Ctrl+H editing aliases.
 - The shared alternate-buffer approval panel in a small terminal, including paging through a long shell command with `[` and `]` and switching tabs with only one active set of choices.
 - Per-tab bookmarks, item-key and intra-item offset restoration after trimming, and tail following.
 - Tmux tab switching, including a focused shell that stays visible and accepts input across tab changes without receiving the F10 todo shortcut.
-- A notice in Model when `/help` or an unknown slash command writes output to All.
+- A notice in Model when `/help`, an unknown slash command, or `/memory refresh` writes output to All. Refresh checks the active tab when it writes progress, success, or error output. It does not show a notice in All or the standard buffer.
 
-Full verification is not yet complete. Commands that write directly to history need to opt in to the command-output notice. Streaming rows still share a pending bookmark key across turns and do not carry that identity into committed history.
+Full verification is not yet complete. Other commands that still use registration-time history writers are outside this notice fix. Streaming rows still share a pending bookmark key across turns and do not carry that identity into committed history.
 
 ## Open decision
 

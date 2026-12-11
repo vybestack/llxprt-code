@@ -115,6 +115,31 @@ describe('TranscriptTabs mouse interaction', () => {
     unmount();
   });
 
+  it('includes label edges but excludes adjacent indicators and spacing', async () => {
+    const { store, unmount, stdin } = renderTranscriptTabs('model');
+    const click = async (col: number): Promise<void> => {
+      await act(async () => stdin.write(`\x1b[<0;${col};1M`));
+    };
+
+    try {
+      for (const col of [13, 17, 18, 22]) {
+        await click(col);
+        expect(store.store.getState().transcriptViewMode).toBe('model');
+      }
+      await click(21);
+      expect(store.store.getState().transcriptViewMode).toBe('all');
+
+      for (const col of [1, 3, 4, 10]) {
+        await click(col);
+        expect(store.store.getState().transcriptViewMode).toBe('all');
+      }
+      await click(5);
+      expect(store.store.getState().transcriptViewMode).toBe('model');
+    } finally {
+      unmount();
+    }
+  });
+
   it('ignores clicks outside the tab labels', async () => {
     const { store, unmount, stdin } = renderTranscriptTabs('model');
 

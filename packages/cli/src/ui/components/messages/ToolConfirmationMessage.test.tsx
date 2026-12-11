@@ -289,6 +289,48 @@ describe('ToolConfirmationMessage', () => {
     });
   });
 
+  it('scrolls exec approval details on typed brackets but not pasted brackets', async () => {
+    const { lastFrame, stdin, unmount } = renderWithProviders(
+      <ToolConfirmationMessage
+        confirmationDetails={{
+          type: 'exec',
+          title: 'Confirm Shell Command',
+          command: [
+            'echo pager-start',
+            ...Array.from({ length: 20 }, (_, index) => `echo detail-${index}`),
+          ].join('\n'),
+          rootCommand: 'echo',
+          rootCommands: ['echo'],
+          onConfirm: async () => {},
+        }}
+        {...await composeFixtureRuntime(mockConfig)}
+        availableTerminalHeight={13}
+        terminalWidth={60}
+        boundExecBody
+      />,
+    );
+
+    try {
+      const firstPage = lastFrame();
+      expect(firstPage).toContain('[ / ] to scroll command details');
+      expect(firstPage).toContain('pager-start');
+      await act(async () => stdin.write('\x1b[200~[]\x1b[201~'));
+      expect(lastFrame()).toBe(firstPage);
+      await act(async () => stdin.write('\x1b[200~]\x1b[201~'));
+      expect(lastFrame()).toBe(firstPage);
+
+      await act(async () => stdin.write(']'));
+      const secondPage = lastFrame();
+      expect(secondPage).not.toContain('pager-start');
+      await act(async () => stdin.write('\x1b[200~[\x1b[201~'));
+      expect(lastFrame()).toBe(secondPage);
+      await act(async () => stdin.write('['));
+      expect(lastFrame()).toBe(firstPage);
+    } finally {
+      unmount();
+    }
+  });
+
   describe('exec confirmation background note', () => {
     it('renders the background note when isBackground is true (T23 / AC-9)', async () => {
       const confirmationDetails: ToolCallConfirmationDetails = {

@@ -116,7 +116,7 @@ Default keyboard shortcuts for editing, navigation, and UI control.
 | Toggle focus out of the interactive shell and into LLxprt input.                                 | `Tab (no Shift)`<br />`Shift + Tab` |
 | Clear the terminal screen and redraw the UI.                                                     | `Ctrl + L`                          |
 | Refresh keypress handling.                                                                       | `Ctrl + Shift + R`                  |
-| Toggle between Model-only and All transcript views (alternate buffer).                           | `F12`                               |
+| Toggle between Model-only and All transcript views (alternate buffer).                           | `F6`                                |
 
 ## Todo Dialog
 

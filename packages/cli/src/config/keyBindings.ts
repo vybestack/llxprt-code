@@ -265,7 +265,7 @@ export const defaultKeyBindings: KeyBindingConfig = {
   [Command.TOGGLE_TOOL_DESCRIPTIONS]: [{ key: 't', ctrl: true }],
   [Command.TOGGLE_TODO_DIALOG]: [{ key: 'f10' }],
   [Command.TOGGLE_QUEUED_MESSAGES]: [{ key: ']', ctrl: true }],
-  [Command.TOGGLE_TRANSCRIPT_VIEW]: [{ key: 'f12' }],
+  [Command.TOGGLE_TRANSCRIPT_VIEW]: [{ key: 'f6' }],
   [Command.SHOW_IDE_CONTEXT_DETAIL]: [{ key: 'g', ctrl: true }],
   [Command.TOGGLE_MARKDOWN]: [{ key: 'm', command: true }],
   [Command.TOGGLE_COPY_MODE]: [{ key: 's', ctrl: true }],
