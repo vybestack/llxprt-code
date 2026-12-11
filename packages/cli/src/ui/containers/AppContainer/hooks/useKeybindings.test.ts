@@ -92,12 +92,12 @@ const F10_KEY: Key = {
   sequence: '\u001b[21~',
 };
 
-const F12_KEY: Key = {
+const F6_KEY: Key = {
   ctrl: false,
   meta: false,
   shift: false,
-  name: 'f12',
-  sequence: '\u001b[24~',
+  name: 'f6',
+  sequence: '\u001b[17~',
 };
 
 const ctrlKey = (name: string, sequence = name): Key => ({
@@ -571,7 +571,7 @@ describe('useKeybindings', () => {
       expect(harness.setIsQueuedMessagesPanelCollapsed).not.toHaveBeenCalled();
     });
 
-    it('F12 toggles transcript view mode in the alternate buffer', () => {
+    it('F6 toggles transcript view mode in the alternate buffer', () => {
       const harness = createHarness();
 
       renderUseKeybindings(harness, {
@@ -585,7 +585,7 @@ describe('useKeybindings', () => {
       const handler = getRegisteredHandler();
 
       act(() => {
-        handler(F12_KEY);
+        handler(F6_KEY);
       });
 
       expect(harness.toggleTranscriptViewMode).toHaveBeenCalledTimes(1);
@@ -593,11 +593,11 @@ describe('useKeybindings', () => {
       expect(harness.setIsQueuedMessagesPanelCollapsed).not.toHaveBeenCalled();
     });
 
-    it('leaves the transcript unchanged on F12 in the standard buffer', () => {
+    it('leaves the transcript unchanged on F6 in the standard buffer', () => {
       const harness = createHarness();
       renderUseKeybindings(harness);
 
-      act(() => getRegisteredHandler()(F12_KEY));
+      act(() => getRegisteredHandler()(F6_KEY));
 
       expect(harness.toggleTranscriptViewMode).not.toHaveBeenCalled();
     });

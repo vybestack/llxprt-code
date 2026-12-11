@@ -21,6 +21,39 @@ const TAB_SEPARATOR = '│';
 const LEADING_PAD = '  ';
 const TAB_GAP = '   ';
 
+function TranscriptTab({
+  label,
+  active,
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  onClick: () => void;
+}): React.ReactElement {
+  const labelRef = useRef<DOMElement>(null);
+  const indicator = active ? ACTIVE_INDICATOR : INACTIVE_INDICATOR;
+  const color = active
+    ? SemanticColors.text.accent
+    : SemanticColors.text.secondary;
+
+  useMouseClick(labelRef, () => {
+    if (isMouseEventsActive()) onClick();
+  });
+
+  return (
+    <Box alignItems="flex-start">
+      <Text color={color} bold={active}>
+        {indicator}{' '}
+      </Text>
+      <Box ref={labelRef}>
+        <Text color={color} bold={active}>
+          {label}
+        </Text>
+      </Box>
+    </Box>
+  );
+}
+
 /**
  * Renders the tab strip above the transcript region.
  * Two tabs: Model (default) and All.
@@ -32,7 +65,6 @@ const TAB_GAP = '   ';
  */
 export function TranscriptTabs(): React.ReactElement {
   const { store, commands } = useTerminalStore();
-  const containerRef = useRef<DOMElement | null>(null);
 
   const transcriptViewMode = useStoreSelector(
     store,
@@ -43,63 +75,26 @@ export function TranscriptTabs(): React.ReactElement {
     (s) => s.commandOutputHidden,
   );
 
-  useMouseClick(
-    containerRef,
-    (event, relativeX) => {
-      if (!isMouseEventsActive()) return;
-
-      // Measure the rendered text to determine click regions.
-      // Layout: [leading pad 2][model indicator 1][space 1][Model 5][gap 3][sep 1][gap 3][all indicator 1][space 1][All 3]
-      // Offsets (0-based, relative to container):
-      // Model label: columns 4..8 (inclusive), i.e. x in [4, 9)
-      // All label:   columns 18..20 (inclusive), i.e. x in [18, 21)
-      const modelStart = 4;
-      const modelEnd = 9;
-      const allStart = 18;
-      const allEnd = 21;
-
-      if (relativeX >= modelStart && relativeX < modelEnd) {
-        commands.setTranscriptViewMode('model');
-      } else if (relativeX >= allStart && relativeX < allEnd) {
-        commands.setTranscriptViewMode('all');
-      }
-    },
-    { button: 'left' },
-  );
-
   const isModelActive = transcriptViewMode === 'model';
-  const modelIndicator = isModelActive ? ACTIVE_INDICATOR : INACTIVE_INDICATOR;
-  const allIndicator = isModelActive ? INACTIVE_INDICATOR : ACTIVE_INDICATOR;
 
   return (
-    <Box ref={containerRef} flexDirection="row">
+    <Box flexDirection="row">
       <Text color={SemanticColors.text.secondary}>{LEADING_PAD}</Text>
-
-      <Text
-        color={
-          isModelActive
-            ? SemanticColors.text.accent
-            : SemanticColors.text.secondary
-        }
-        bold={isModelActive}
-      >
-        {modelIndicator} Model
-      </Text>
+      <TranscriptTab
+        label="Model"
+        active={isModelActive}
+        onClick={() => commands.setTranscriptViewMode('model')}
+      />
 
       <Text color={SemanticColors.text.secondary}>{TAB_GAP}</Text>
       <Text color={SemanticColors.text.secondary}>{TAB_SEPARATOR}</Text>
       <Text color={SemanticColors.text.secondary}>{TAB_GAP}</Text>
 
-      <Text
-        color={
-          isModelActive
-            ? SemanticColors.text.secondary
-            : SemanticColors.text.accent
-        }
-        bold={!isModelActive}
-      >
-        {allIndicator} All
-      </Text>
+      <TranscriptTab
+        label="All"
+        active={!isModelActive}
+        onClick={() => commands.setTranscriptViewMode('all')}
+      />
       {isModelActive && commandOutputHidden && (
         <Box marginLeft={3}>
           <Text color={SemanticColors.text.accent}>

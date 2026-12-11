@@ -29,12 +29,6 @@
     },
     {
       "type": "waitFor",
-      "scope": "scrollback",
-      "contains": "esc to cancel",
-      "timeoutMs": 60000
-    },
-    {
-      "type": "waitFor",
       "scope": "screen",
       "contains": "LLXPRT4156_TEXT_FINAL",
       "timeoutMs": 120000
@@ -63,7 +57,7 @@
     },
     { "type": "capture", "label": "01-model-mode-default", "scope": "screen" },
 
-    { "type": "key", "key": "F12" },
+    { "type": "key", "key": "F6" },
     { "type": "wait", "ms": 800 },
     {
       "type": "expect",
@@ -78,7 +72,7 @@
       "timeoutMs": 15000
     },
     { "type": "capture", "label": "02-all-mode", "scope": "screen" },
-    { "type": "key", "key": "F12" },
+    { "type": "key", "key": "F6" },
     { "type": "waitFor", "scope": "screen", "contains": "◉ Model" },
     {
       "type": "expectCount",
@@ -120,7 +114,7 @@
       "equals": 0
     },
     { "type": "capture", "label": "03-model-help-notice", "scope": "screen" },
-    { "type": "key", "key": "F12" },
+    { "type": "key", "key": "F6" },
     {
       "type": "waitFor",
       "scope": "screen",
@@ -133,7 +127,7 @@
       "contains": "Command output is in All",
       "equals": 0
     },
-    { "type": "key", "key": "F12" },
+    { "type": "key", "key": "F6" },
     { "type": "waitFor", "scope": "screen", "contains": "◉ Model" },
     {
       "type": "expectCount",
@@ -165,7 +159,7 @@
       "label": "04-model-command-error-notice",
       "scope": "screen"
     },
-    { "type": "key", "key": "F12" },
+    { "type": "key", "key": "F6" },
     {
       "type": "waitFor",
       "scope": "screen",

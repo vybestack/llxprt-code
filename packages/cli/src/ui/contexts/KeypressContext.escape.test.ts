@@ -43,10 +43,10 @@ const only = (keys: Key[]): Key => {
 // matcher assertion is the regression guard for that: constrain the ESCAPE
 // binding on modifiers and Escape stops working, and these tests fail.
 describe('escape vs Alt-key disambiguation (AC3)', () => {
-  it('decodes raw F10 and F12 terminal input for the reassigned shortcuts', () => {
-    const keys = feed(['\x1b[21~', '\x1b[24~']);
+  it('decodes raw F10 and F6 terminal input for the app shortcuts', () => {
+    const keys = feed(['\x1b[21~', '\x1b[17~']);
 
-    expect(keys.map(({ name }) => name)).toStrictEqual(['f10', 'f12']);
+    expect(keys.map(({ name }) => name)).toStrictEqual(['f10', 'f6']);
     expect(keyMatchers[Command.TOGGLE_TODO_DIALOG](keys[0])).toBe(true);
     expect(keyMatchers[Command.TOGGLE_TRANSCRIPT_VIEW](keys[1])).toBe(true);
   });
