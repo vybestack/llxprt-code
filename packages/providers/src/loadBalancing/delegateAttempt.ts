@@ -4,9 +4,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { GenerateChatOptions } from '../IProvider.js';
+import type { GenerateChatOptions, IProvider } from '../IProvider.js';
 import { RetriesExhaustedError } from '../errors.js';
-import { tryConsumeTransportAttempt } from '../transportAttemptBudget.js';
+import {
+  hasTransportAttemptRemaining,
+  tryConsumeTransportAttempt,
+} from '../transportAttemptBudget.js';
+import { readAdmittedOAuthBinding } from '../auth/admittedOAuthBinding.js';
 import {
   createLinkedAbortController,
   getRequestSignal,
@@ -14,8 +18,22 @@ import {
   type LinkedAbortController,
 } from '../utils/abortSignal.js';
 
-export function requireTransportAttempt(options: GenerateChatOptions): void {
-  if (!tryConsumeTransportAttempt(options)) {
+/**
+ * Admits one dispatch to a member. A member whose OAuth slots are admitted by
+ * its own retry owner debits the shared budget once per actual send there, so
+ * the router only checks that a send remains; it must not debit twice.
+ */
+export function requireTransportAttempt(
+  options: GenerateChatOptions,
+  delegate?: IProvider,
+): void {
+  const memberDebitsSends =
+    delegate?.transportAttemptOwnership === 'physical' ||
+    readAdmittedOAuthBinding(options.metadata) !== undefined;
+  const admitted = memberDebitsSends
+    ? hasTransportAttemptRemaining(options)
+    : tryConsumeTransportAttempt(options);
+  if (!admitted) {
     const message = 'Transport attempt budget exhausted';
     throw new RetriesExhaustedError(message, 'server_error', {
       cause: new Error(message),

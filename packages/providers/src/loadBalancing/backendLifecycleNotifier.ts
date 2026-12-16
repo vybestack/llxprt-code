@@ -16,6 +16,7 @@ import { BackendMetricsCollector } from './backendMetrics.js';
 import type { IProvider, GenerateChatOptions } from '../IProvider.js';
 import { findRequestAttemptFacts } from '../retryRequestContext.js';
 import { decodeRetryFailure } from '../retryFailureTaxonomy.js';
+import { openUnboundMemberAttempt } from '../routingTrace.js';
 
 export interface BackendAttemptContext {
   attemptId: string;
@@ -226,6 +227,7 @@ export async function* yieldWithBackendMetrics(
   attemptCtx?: BackendAttemptContext | null,
 ): AsyncGenerator<IContent> {
   let terminalEmitted = false;
+  const routing = openUnboundMemberAttempt(resolvedOptions);
   try {
     const chunks: IContent[] = [];
     for await (const chunk of delegateProvider.generateChatCompletion(
@@ -243,8 +245,15 @@ export async function* yieldWithBackendMetrics(
       lifecycleObserver,
       attemptCtx,
     );
+    routing?.end('success');
     terminalEmitted = true;
   } catch (error) {
+    routing?.end(
+      error instanceof Error && error.name === 'AbortError'
+        ? 'aborted'
+        : 'error',
+      error,
+    );
     recordFailureMetrics(
       subProfile,
       startTime,
@@ -256,6 +265,7 @@ export async function* yieldWithBackendMetrics(
     terminalEmitted = true;
     throw error;
   } finally {
+    routing?.end('aborted');
     // If the consumer closed the iterator early without an error path,
     // finalize as aborted exactly once so the attempt always gets a
     // terminal record.

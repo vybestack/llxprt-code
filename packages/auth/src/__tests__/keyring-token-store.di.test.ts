@@ -603,13 +603,13 @@ describe('KeyringTokenStore lockDir contract (P8)', () => {
     const acquired = await tokenStore.acquireAuthLock('gemini', {
       waitMs: 1000,
     });
-    expect(acquired).toBe(true);
+    expect(acquired).toBeTruthy();
 
     const lockFile = path.join(lockDir, 'gemini-auth.lock');
     const stat = await fs.stat(lockFile);
     expect(stat.isFile()).toBe(true);
 
-    await tokenStore.releaseAuthLock('gemini');
+    if (acquired !== false) await acquired.release();
   });
 });
 

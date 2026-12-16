@@ -476,6 +476,35 @@ describe('ProfileManagerProfileRepository', () => {
     expect(fingerprint.size).toBeGreaterThan(0);
   });
 
+  it('preserves the OAuth all-buckets selector in both repository conversion directions', () => {
+    const document: ProfileDocument = {
+      version: 1,
+      provider: 'codex',
+      model: 'astra',
+      modelParams: {},
+      ephemeralSettings: {},
+      auth: { type: 'oauth', bucketSelector: 'all' },
+    };
+
+    expect(toProfileDocument(toSettingsProfile(document))).toStrictEqual(
+      document,
+    );
+  });
+
+  it('rejects mixed OAuth auth instead of saving an all-buckets profile', async () => {
+    await setupRepository();
+    const name = uniqueName('invalid-auth');
+    const document = Object.defineProperty(standardDocument(), 'auth', {
+      value: { type: 'oauth', bucketSelector: 'all', buckets: ['account'] },
+      enumerable: true,
+    });
+
+    await expect(repository.save(name, document)).rejects.toThrow(
+      'OAuth auth cannot specify both buckets and bucketSelector',
+    );
+    expect(await repository.stat(name)).toBeNull();
+  });
+
   it('round-trips a load balancer document through save and load', async () => {
     await setupRepository();
     const memberName = uniqueName('member-a');

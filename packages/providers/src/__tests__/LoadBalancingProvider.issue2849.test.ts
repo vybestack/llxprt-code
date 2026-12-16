@@ -210,8 +210,6 @@ describe('LoadBalancingProvider issue #2849: LB reliability for transient 429', 
     // Other backends never reached.
     expect(exhausted1.counter.value).toBe(0);
     expect(exhausted2.counter.value).toBe(0);
-    // Stayed on zai — no failover.
-    expect(lb.getCurrentFailoverIndex()).toBe(0);
   });
 
   /**
@@ -247,8 +245,6 @@ describe('LoadBalancingProvider issue #2849: LB reliability for transient 429', 
     expect(makora.counter.value).toBe(1);
     // ollamaglm51 never reached.
     expect(ollama.counter.value).toBe(0);
-    // Failover index advanced to makoraglm51 (index 1).
-    expect(lb.getCurrentFailoverIndex()).toBe(1);
   });
 
   /**
@@ -277,7 +273,6 @@ describe('LoadBalancingProvider issue #2849: LB reliability for transient 429', 
     expect(zai.counter.value).toBe(1);
     // makoraglm51 succeeded on first attempt.
     expect(makora.counter.value).toBe(1);
-    expect(lb.getCurrentFailoverIndex()).toBe(1);
   });
 
   /**
@@ -319,7 +314,6 @@ describe('LoadBalancingProvider issue #2849: LB reliability for transient 429', 
     // Exhausted backends never reached because zai succeeded on retry.
     expect(makora.counter.value).toBe(0);
     expect(ollama.counter.value).toBe(0);
-    expect(lb.getCurrentFailoverIndex()).toBe(0);
   });
 
   /**

@@ -81,7 +81,7 @@ describe('explicit provider primitive owners', () => {
           return undefined;
         }
         bindProviderKeyStorage(): void {}
-        setRetryOperationsFactory(): void {}
+        bindOAuthRetryOperations(): void {}
         setConfig(): void {}
         setActiveProvider(): void {}
         registerProvider(): void {}

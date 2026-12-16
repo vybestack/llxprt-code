@@ -45,6 +45,24 @@ describe('deriveCredentialBindings precedence', () => {
     });
   });
 
+  it('keeps the all-buckets selector instead of reading it as an empty list', () => {
+    const outcome = deriveCredentialBindings({
+      ...base(),
+      auth: { type: 'oauth', bucketSelector: 'all' },
+    });
+    expect(outcome).toStrictEqual({
+      bindings: [
+        {
+          kind: 'oauth',
+          provider: 'openai',
+          buckets: [],
+          bucketSelector: 'all',
+        },
+      ],
+      warnings: [],
+    });
+  });
+
   it('uses an auth-key-name setting next', () => {
     const outcome = deriveCredentialBindings({
       ...base(),

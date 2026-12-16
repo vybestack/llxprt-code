@@ -6,6 +6,7 @@
 
 import type { GenerateChatOptions, IProvider } from './IProvider.js';
 import type { TransportAttemptBudget } from './transportAttemptBudget.js';
+import type { BucketRequestSession } from './auth/admittedOAuthBinding.js';
 import { raceWithAbort, withRequestSignal } from './utils/abortSignal.js';
 import { createAbortError } from '@vybestack/llxprt-code-core/utils/delay.js';
 import { DebugLogger } from '@vybestack/llxprt-code-core/debug/DebugLogger.js';
@@ -58,11 +59,14 @@ export class RetryPromptEnvelopeRefresh {
 
   async settle(
     usedDelta: number,
+    countUnsentFailure: boolean,
     succeeded: boolean,
     error: unknown,
   ): Promise<void> {
     this.recoveryConsumption +=
-      usedDelta + (this.options === undefined ? 1 : 0);
+      usedDelta === 0 && (this.options === undefined || countUnsentFailure)
+        ? 1
+        : usedDelta;
     if (!succeeded) await this.releaseUnsent(error);
   }
 
@@ -70,6 +74,7 @@ export class RetryPromptEnvelopeRefresh {
     provider: IProvider,
     options: GenerateChatOptions,
     signal: AbortSignal,
+    recovery?: BucketRequestSession,
   ): Promise<GenerateChatOptions> {
     this.options = undefined;
     this.unsentRelease = undefined;
@@ -80,7 +85,7 @@ export class RetryPromptEnvelopeRefresh {
     const sendOptions =
       this.attempt === 1
         ? { options, releaseIfUnsent: undefined }
-        : await this.refresh(provider, options, signal);
+        : await this.refresh(provider, options, signal, recovery);
     this.unsentRelease = sendOptions.releaseIfUnsent;
     if (signal.aborted) throw createAbortError(signal.reason);
     this.options = withRequestSignal(sendOptions.options, signal);
@@ -91,8 +96,13 @@ export class RetryPromptEnvelopeRefresh {
     provider: IProvider,
     options: GenerateChatOptions,
     signal: AbortSignal,
+    recovery: BucketRequestSession | undefined,
   ): ReturnType<typeof refreshPromptEnvelopeForRetry> {
-    const pending = refreshPromptEnvelopeForRetry(provider, options);
+    // The projection resolves the credential the retry will send, so it reads
+    // the slot this retry is bound to, not the one the previous attempt used.
+    const project = () => refreshPromptEnvelopeForRetry(provider, options);
+    const pending =
+      recovery === undefined ? project() : recovery.readInCurrentSlot(project);
     try {
       return await raceWithAbort(pending, signal);
     } catch (error) {

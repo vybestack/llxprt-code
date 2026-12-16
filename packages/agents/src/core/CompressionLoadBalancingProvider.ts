@@ -16,6 +16,7 @@ import type { ProviderRequestCollaborators } from '@vybestack/llxprt-code-core/r
 import {
   buildCompressionSystemInstruction,
   COMPRESSION_LOAD_BALANCER_WRAPPER,
+  scopeCompressionModelParameters,
   type CompressionInteractionMode,
 } from '../compression/compressionSystemPrompt.js';
 
@@ -157,6 +158,10 @@ export class CompressionLoadBalancingProvider implements IProvider {
         ...candidate.resolved,
       },
       invocation: candidate.invocation,
+      modelParameters: scopeCompressionModelParameters(
+        options.modelParameters,
+        candidate.runtime.metadata,
+      ),
       systemInstruction,
       metadata: {
         ...options.metadata,

@@ -37,6 +37,7 @@ const OAUTH_OPERATIONS = Object.freeze([
   'clearSessionBucket',
   'getAuthStatusWithBuckets',
   'setSessionBucket',
+  'selectStartingSlot',
   'getSessionBucket',
   'inspectAuthLock',
   'forceRecoverAuthLock',

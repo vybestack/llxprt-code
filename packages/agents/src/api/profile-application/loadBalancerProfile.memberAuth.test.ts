@@ -12,6 +12,7 @@ import {
   ProfileManager,
   SettingsService,
   type AuthConfig,
+  type StandardProfile,
 } from '@vybestack/llxprt-code-settings';
 import type { IContent } from '@vybestack/llxprt-code-core/services/history/IContent.js';
 import { LoadBalancingProvider } from '@vybestack/llxprt-code-providers';
@@ -118,6 +119,60 @@ describe('resolveLoadBalancerSubProfile — member auth handling', () => {
 
     expect(resolved.auth).toStrictEqual({ type: 'oauth', buckets: ['acct-a'] });
     expect(resolved.authToken).toBeUndefined();
+  });
+
+  it('captures the provider-scoped all-buckets selector for an LB member', async () => {
+    const tempDir = await makeTempDir();
+    const pm = new ProfileManager(path.join(tempDir, 'profiles'));
+    await pm.saveProfile('member-all', {
+      version: 1,
+      provider: 'codex',
+      model: 'astra',
+      modelParams: {},
+      ephemeralSettings: {},
+      auth: { type: 'oauth', bucketSelector: 'all' },
+    });
+
+    const resolved = await resolveLoadBalancerSubProfile(
+      'member-all',
+      deps(pm),
+    );
+
+    expect(resolved.auth).toMatchObject({
+      type: 'oauth',
+      bucketSelector: 'all',
+    });
+    expect(resolved.authToken).toBeUndefined();
+  });
+
+  it.each([
+    { type: 'oauth', bucketSelector: 'all', buckets: ['account'] },
+    { type: 'oauth', bucketSelector: 'all', buckets: [] },
+    { type: 'oauth', bucketSelector: 'unknown' },
+    { type: 'oauth', buckets: 'all' },
+    { type: 'oauth', buckets: [42] },
+    { type: 'oauth', buckets: ['{all}'] },
+    { type: 'apikey', bucketSelector: 'all' },
+  ])('rejects invalid member auth %j instead of falling back', async (auth) => {
+    const profile = Object.defineProperty(
+      {
+        version: 1,
+        provider: 'codex',
+        model: 'astra',
+        modelParams: {},
+        ephemeralSettings: { 'auth-key': 'fixture-inline-key' },
+      } satisfies StandardProfile,
+      'auth',
+      { value: auth, enumerable: true },
+    );
+
+    await expect(
+      resolveLoadBalancerSubProfile('invalid-member', {
+        lbName: 'lb-main',
+        lbLogger: silentLogger(),
+        profileManagerInstance: { loadProfile: async () => profile },
+      }),
+    ).rejects.toThrow(/invalid-member.*auth/i);
   });
 
   it.each(['auth-key', 'auth-key-name'])(
@@ -365,23 +420,24 @@ describe('resolveLoadBalancerSubProfile — member auth handling', () => {
   );
 
   it('rejects non-plain auth records during registration', async () => {
-    const auth = { type: 'oauth', buckets: ['account'] } satisfies AuthConfig;
+    const auth = { type: 'oauth', bucketSelector: 'all' } satisfies AuthConfig;
     Object.setPrototypeOf(auth, { inherited: true });
-    const member = await resolveLoadBalancerSubProfile('non-plain-auth', {
-      lbName: 'lb-main',
-      lbLogger: silentLogger(),
-      profileManagerInstance: {
-        loadProfile: async () => ({
-          version: 1,
-          provider: 'openai',
-          model: 'm1',
-          modelParams: {},
-          ephemeralSettings: {},
-          auth,
-        }),
-      },
-    });
-    expect(member.auth).toStrictEqual(undefined);
+    await expect(
+      resolveLoadBalancerSubProfile('non-plain-auth', {
+        lbName: 'lb-main',
+        lbLogger: silentLogger(),
+        profileManagerInstance: {
+          loadProfile: async () => ({
+            version: 1,
+            provider: 'openai',
+            model: 'm1',
+            modelParams: {},
+            ephemeralSettings: {},
+            auth,
+          }),
+        },
+      }),
+    ).rejects.toThrow(/non-plain-auth.*auth/i);
   });
 
   it('retains inline key precedence over a named key', async () => {

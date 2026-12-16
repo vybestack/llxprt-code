@@ -91,6 +91,38 @@ Run system diagnostics to check your environment:
 
 Reports on Node.js version, installed providers, keyring availability, sandbox readiness, and other environment checks.
 
+#### Routing Diagnostics
+
+After a load-balancer or standalone OAuth bucket request, `/diagnostics` includes a **Routing Diagnostics** block. It lists up to five recent logical requests for the current agent, oldest first, and shows where each one stopped. Use it to tell apart the reasons a request reached the second model without trying the first, or never left the machine.
+
+```
+## Routing Diagnostics
+
+### Request revision: rev-1
+- Policy: failover
+- Start reason: fresh-request
+- Outcome: served
+- Attempts:
+  - member 1, bucket 1 [phase: dispatch, result: provider-rejected (payment), sent: true, committed: false]
+  - member 1, bucket 2 [phase: committed, result: served, sent: true, committed: true]
+- Counts: actual sends: 2, budget limit: 6, rotation visits: 2
+```
+
+How to read it:
+
+- **Request revision** is an opaque label for the loaded routing profile. Reloading a profile gives later requests a new label, so you can see whether a request ran under the profile you expected.
+- **Member** and **bucket** are positions in the profile's configured order (member 1 is the first model, bucket 1 the first OAuth bucket of that member). The block never prints profile, model, account or bucket names.
+- **sent** is true only when a request reached the network transport. An absent credential shows `no-token` with `sent: false`. An OAuth refresh that did not produce a usable credential shows `refresh-failed`; an unsuccessful lock wait shows `lock-wait-failed`. A refresh after a provider rejection can appear on a separate unsent line, without changing the actual send count.
+- **committed** is true when output had already reached the caller, so the request could no longer be retried elsewhere.
+- **Never selected** marks a member that was passed over before any send. The result says why: `health-skip` (circuit breaker open), `tpm-skip` (below the `tpm_threshold`) or `context-skip` (the prompt did not fit its context window).
+- **rejection kinds** such as `payment`, `auth` or `rate_limit` come from the provider's own response. A plain throttle stays `rate_limit`; `quota` appears only when the provider reports an exhausted quota.
+- A `budget` phase with `result: unvisited` means the shared send budget (`retries`) ran out before that bucket or member was reached. Those targets were not tried and are not reported as failed.
+- **Outcome** values are `served`, `provider-rejected`, `credential-missing`, `no-member-eligible`, `budget-stop`, `aborted`, `failed` and `in-flight`.
+
+The block contains no error text, tokens, headers, file paths or prompts, and `/diagnostics` makes no network call to build it. The history is kept in memory for the current session only. The `Active Sub-Profile` and `Profile Distribution` lines in the Load Balancer Stats section above it describe which member was selected, not what was sent, so read dispatch from this block.
+
+Limits: standalone requests without a bucket session are not recorded, and child agents keep their own history. The trace does not show current quota, live lock ownership or lock wait duration. Each request keeps up to 64 entries and counts additional entries as `omitted attempts`.
+
 ## Authentication
 
 ### Key Storage and the OS Keyring

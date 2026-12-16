@@ -159,6 +159,27 @@ describe('profileCommand', () => {
     });
   });
 
+  it('persists {all} as a provider-scoped wildcard rather than a bucket name', async () => {
+    await getSubcommand('save')().action!(context, 'model "foo bar" {all}');
+
+    expect(runtimeMocks.saveProfileSnapshot).toHaveBeenCalledWith('foo bar', {
+      auth: { type: 'oauth', bucketSelector: 'all' },
+    });
+  });
+
+  it('rejects {all} when combined with ordered bucket names', async () => {
+    const result = await getSubcommand('save')().action!(
+      context,
+      'model "foo bar" {all} bucket-a',
+    );
+
+    expect(result).toMatchObject({
+      type: 'message',
+      messageType: 'error',
+    });
+    expect(runtimeMocks.saveProfileSnapshot).not.toHaveBeenCalled();
+  });
+
   describe('load subcommand', () => {
     const load = getSubcommand('load');
 

@@ -25,7 +25,7 @@ export function validateBucketName(bucket: string): {
   valid: boolean;
   error?: string;
 } {
-  const invalidChars = /[:/\\<>"|?*]/;
+  const invalidChars = /[:/\\<>"|?*{}]/;
   if (invalidChars.test(bucket)) {
     return {
       valid: false,
@@ -223,12 +223,21 @@ export function createProfileSchemas(
       const provider = operations.getActiveProviderName();
       if (provider === undefined) return [];
       const alreadySelected = tokens.tokens.slice(3).filter(Boolean);
-      return (await operations.listBuckets(provider))
+      const buckets = (await operations.listBuckets(provider))
         .filter((bucket) => !alreadySelected.includes(bucket))
         .map((bucket) => ({
           value: bucket,
           description: 'Add bucket to profile',
         }));
+      return alreadySelected.length === 0
+        ? [
+            {
+              value: '{all}',
+              description: 'Use all OAuth buckets for this provider',
+            },
+            ...buckets,
+          ]
+        : buckets;
     },
     readFuzzyFiltering,
   );

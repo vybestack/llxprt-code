@@ -39,6 +39,7 @@ export type AuthCommandControl = Pick<
   | 'clearSessionBucket'
   | 'getAuthStatusWithBuckets'
   | 'setSessionBucket'
+  | 'selectStartingSlot'
   | 'getAuthStatus'
   | 'clearBrowserProfileAssociation'
   | 'setBrowserProfileAssociation'
@@ -821,13 +822,32 @@ export class AuthCommandExecutor {
         };
       }
 
-      // Set session bucket
-      this.oauthManager.setSessionBucket(provider, bucket);
+      const selection = await this.oauthManager.selectStartingSlot(
+        provider,
+        bucket,
+      );
+      if (selection.status === 'ambiguous') {
+        return {
+          type: 'message',
+          messageType: 'error',
+          content: `Bucket ${bucket} is listed by ${selection.candidates} profiles or load-balancer members that use ${provider}, so the switch could apply to more than one. Nothing was changed. Switch from a profile that uses only one of them.`,
+        };
+      }
+      if (selection.status === 'ineligible') {
+        return {
+          type: 'message',
+          messageType: 'error',
+          content: `Bucket ${bucket} is not in the bucket list of any active ${provider} profile, so it was not selected. Nothing was changed.`,
+        };
+      }
+      if (selection.status === 'unscoped') {
+        this.oauthManager.setSessionBucket(provider, bucket);
+      }
 
       return {
         type: 'message',
         messageType: 'info',
-        content: `Session bucket for ${provider} set to: ${bucket} (temporary override)`,
+        content: `Session bucket for ${provider} set to: ${bucket} (temporary override). New requests start there; failover to the other buckets still applies.`,
       };
     } catch (error) {
       const errorMessage =

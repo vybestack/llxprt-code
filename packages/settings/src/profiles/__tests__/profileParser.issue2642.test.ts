@@ -16,6 +16,7 @@ import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { ProfileManager } from '../ProfileManager.js';
 import {
+  parseProfile,
   parseProfileJson,
   MIN_LOAD_BALANCER_MEMBERS,
 } from '../../settings/validation.js';
@@ -444,6 +445,97 @@ describe('profileParser', () => {
         'utf8',
       );
       expect(still).toContain('load-balancer');
+    });
+
+    describe('provider-scoped OAuth bucket selector', () => {
+      it('round-trips the {all} selector through profile save and load', async () => {
+        const profile = {
+          version: 1,
+          provider: 'anthropic',
+          model: 'claude-opus-4',
+          modelParams: {},
+          ephemeralSettings: {},
+          auth: { type: 'oauth', bucketSelector: 'all' },
+        };
+        writeProfile(profilesDir(), 'all-buckets.json', profile);
+
+        const loaded = await pm().loadProfile('all-buckets');
+
+        expect('auth' in loaded ? loaded.auth : undefined).toStrictEqual({
+          type: 'oauth',
+          bucketSelector: 'all',
+        });
+        expect(
+          JSON.parse(
+            await fsp.readFile(
+              path.join(profilesDir(), 'all-buckets.json'),
+              'utf8',
+            ),
+          ),
+        ).toStrictEqual(profile);
+      });
+
+      it('keeps a literal bucket named all distinct from the wildcard selector', async () => {
+        const profile = {
+          version: 1,
+          provider: 'anthropic',
+          model: 'claude-opus-4',
+          modelParams: {},
+          ephemeralSettings: {},
+          auth: { type: 'oauth', buckets: ['all'] },
+        };
+        writeProfile(profilesDir(), 'literal-all.json', profile);
+
+        const loaded = await pm().loadProfile('literal-all');
+
+        expect('auth' in loaded ? loaded.auth : undefined).toStrictEqual({
+          type: 'oauth',
+          buckets: ['all'],
+        });
+      });
+    });
+
+    it('rejects a top-level OAuth selector on a load balancer', () => {
+      expect(() =>
+        parseProfile({
+          version: 1,
+          type: 'loadbalancer',
+          policy: 'failover',
+          provider: '',
+          model: '',
+          modelParams: {},
+          ephemeralSettings: {},
+          profiles: ['member'],
+          auth: { type: 'oauth', bucketSelector: 'all' },
+        }),
+      ).toThrow('auth');
+    });
+
+    it('rejects mixed selector forms and brace-bearing bucket names', () => {
+      const base = {
+        version: 1,
+        provider: 'anthropic',
+        model: 'claude-opus-4',
+        modelParams: {},
+        ephemeralSettings: {},
+      };
+
+      expect(() =>
+        parseProfile({
+          ...base,
+          auth: {
+            type: 'oauth',
+            buckets: ['account'],
+            bucketSelector: 'all',
+          },
+        }),
+      ).toThrow('OAuth auth cannot specify both buckets and bucketSelector');
+      expect(() =>
+        parseProfile({
+          ...base,
+          auth: { type: 'oauth', buckets: ['{all}'] },
+        }),
+      ).toThrow('buckets');
     });
   });
 });

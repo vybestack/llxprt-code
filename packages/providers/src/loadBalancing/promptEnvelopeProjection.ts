@@ -9,7 +9,6 @@ import { DebugLogger } from '@vybestack/llxprt-code-core/debug/DebugLogger.js';
 import type { GenerateChatOptions, IProvider } from '../IProvider.js';
 import type { ProviderManager } from '../ProviderManager.js';
 import type { CircuitBreakerManager } from './circuitBreakerManager.js';
-import type { FailoverState } from './failoverState.js';
 import type { TPMTracker } from './tpmTracker.js';
 import { resolveMemberAuthentication } from './memberAuthentication.js';
 import { optionsWithSelectedModelPrompt } from './selectedModelPrompt.js';
@@ -53,7 +52,6 @@ export async function projectNextSubProfilePromptEnvelope(input: {
   readonly bindDelegateProvider: (provider: IProvider) => IProvider;
   readonly config: LoadBalancingProviderConfig;
   readonly providerManager: ProviderManager;
-  readonly failoverState: FailoverState;
   readonly roundRobinIndex: number;
   /**
    * Failover-only eligibility predicate (PR #3715): a non-mutating
@@ -72,7 +70,7 @@ export async function projectNextSubProfilePromptEnvelope(input: {
     input.config.strategy === 'failover'
       ? selectEligibleFailoverMember(
           input.config.subProfiles,
-          input.failoverState.getIndex(),
+          0,
           input.isBackendEligible,
         )
       : input.config.subProfiles[input.roundRobinIndex];
@@ -204,7 +202,6 @@ export async function projectLoadBalancerPromptEnvelope(input: {
   readonly bindDelegateProvider: (provider: IProvider) => IProvider;
   readonly config: LoadBalancingProviderConfig;
   readonly providerManager: ProviderManager;
-  readonly failoverState: FailoverState;
   readonly roundRobinIndex: number;
   readonly circuitBreaker: Pick<CircuitBreakerManager, 'canAttemptBackend'>;
   readonly tpmTracker: Pick<TPMTracker, 'shouldSkipOnTPM'>;
@@ -220,7 +217,6 @@ export async function projectLoadBalancerPromptEnvelope(input: {
     bindDelegateProvider: input.bindDelegateProvider,
     config: input.config,
     providerManager: input.providerManager,
-    failoverState: input.failoverState,
     roundRobinIndex: input.roundRobinIndex,
     isBackendEligible: (name) =>
       input.circuitBreaker.canAttemptBackend(name) &&

@@ -36,6 +36,7 @@ import {
 import { createHash } from 'node:crypto';
 import type { CircuitBreakerManager } from './circuitBreakerManager.js';
 import { resolveMemberAuthentication } from './memberAuthentication.js';
+import { openUnboundMemberAttempt } from '../routingTrace.js';
 
 export interface BackendAttemptDeps {
   readonly keyStorage?: Pick<ProviderKeyStorageLike, 'getKey'>;
@@ -97,7 +98,7 @@ async function resolveBackendDelegate(
     deps.keyStorage,
   );
   const resolvedOptions = deps.buildResolvedOptions(subProfile, options);
-  requireTransportAttempt(resolvedOptions);
+  requireTransportAttempt(resolvedOptions, delegateProvider);
   return { resolvedOptions, delegateProvider, subProfile };
 }
 
@@ -156,6 +157,25 @@ function notifyIncompleteAttempt(
 }
 
 /**
+ * Validates the backend and opens its attempt records immediately before the
+ * delegate is invoked: the lifecycle start and the routing trace attempt.
+ */
+async function beginBackendAttempt(params: BackendAttemptParams) {
+  const prepared = await resolveBackendDelegate(
+    params.subProfile,
+    params.options,
+    params.delegateProvider,
+    params.deps,
+  );
+  await params.deps.assertDispatch(prepared.subProfile);
+  // Facts snapshot must read the resolved options: the retry context
+  // record is attached (and shared) through the delegate metadata chain.
+  const attemptCtx = params.startBackendAttempt(prepared.resolvedOptions);
+  const routing = openUnboundMemberAttempt(prepared.resolvedOptions);
+  return { prepared, attemptCtx, routing };
+}
+
+/**
  * Execute a single backend attempt within the failover loop, collecting
  * chunks, recording success/failure metrics, and emitting terminal
  * lifecycle notifications.
@@ -168,31 +188,17 @@ export async function* executeBackendAttempt(
 ): AsyncGenerator<IContent> {
   const {
     subProfile,
-    options,
-    delegateProvider,
     settings,
     startTime,
     chunksYielded,
     lifecycleObserver,
-    startBackendAttempt,
     deps,
   } = params;
 
   deps.markActiveSelection(subProfile.name);
   const chunks: IContent[] = [];
-  let attemptCtx: BackendAttemptContext | null = null;
   let terminalEmitted = false;
-
-  const prepared = await resolveBackendDelegate(
-    subProfile,
-    options,
-    delegateProvider,
-    deps,
-  );
-  await deps.assertDispatch(prepared.subProfile);
-  // Facts snapshot must read the resolved options: the retry context
-  // record is attached (and shared) through the delegate metadata chain.
-  attemptCtx = startBackendAttempt(prepared.resolvedOptions);
+  const { prepared, attemptCtx, routing } = await beginBackendAttempt(params);
 
   try {
     const delegate = startDelegateIterator(
@@ -218,6 +224,7 @@ export async function* executeBackendAttempt(
       lifecycleObserver,
       attemptCtx,
     );
+    routing?.end('success');
     terminalEmitted = true;
     deps.incrementStats(subProfile.name);
     deps.circuitBreaker.recordBackendSuccess(subProfile.name);
@@ -237,9 +244,11 @@ export async function* executeBackendAttempt(
       error instanceof Error ? error.message : String(error),
       error,
     );
+    routing?.end(isAbort ? 'aborted' : 'error', error);
     terminalEmitted = true;
     throw error;
   } finally {
+    routing?.end('aborted');
     notifyIncompleteAttempt(
       terminalEmitted,
       lifecycleObserver,

@@ -9,9 +9,10 @@ import { getErrorStatus } from '@vybestack/llxprt-code-core/utils/retry.js';
 import {
   shouldFailover as shouldFailoverOnError,
   isImmediateFailoverError as isImmediateFailover,
+  isInvalidRequestError,
   permitsLoadBalancerFailover,
 } from './failoverSettings.js';
-import type { FailoverState } from './failoverState.js';
+import { AllBucketsExhaustedError, OAuthSlotPoolError } from '../errors.js';
 import type { CircuitBreakerManager } from './circuitBreakerManager.js';
 import type {
   FailoverSettings,
@@ -24,7 +25,6 @@ export type FailoverErrorAction = 'immediate-throw' | 'break' | 'retry';
 export interface FailoverErrorContext {
   readonly logger: DebugLogger;
   readonly circuitBreaker: CircuitBreakerManager;
-  readonly failoverState: FailoverState;
   readonly recordFail: (name: string, startTime: number, error: Error) => void;
 }
 
@@ -43,9 +43,6 @@ export function handleFailoverError(
   settings: FailoverSettings,
   errors: Array<{ profile: string; error: Error }>,
   requestCommitted: boolean,
-  currentIndex: number,
-  numProfiles: number,
-  requestOwner: symbol,
   transportAttemptRemaining: boolean,
   ctx: FailoverErrorContext,
 ): FailoverErrorAction {
@@ -64,6 +61,24 @@ export function handleFailoverError(
     return 'immediate-throw';
   }
   if (!permitsLoadBalancerFailover(error)) return 'immediate-throw';
+  if (
+    error instanceof AllBucketsExhaustedError ||
+    error instanceof OAuthSlotPoolError
+  ) {
+    // The member's own recovery already visited every slot it may use, or it
+    // has none to visit; retrying the same member cannot change that.
+    ctx.logger.debug(
+      () =>
+        `[LB:failover] ${subProfile.name} exhausted its OAuth slots, moving to the next member`,
+    );
+    ctx.recordFail(subProfile.name, startTime, normalizedError);
+    ctx.circuitBreaker.recordBackendFailure(subProfile.name, normalizedError);
+    errors.push({ profile: subProfile.name, error: normalizedError });
+    return 'break';
+  }
+  // Input the provider rejected as malformed is not a member failure: another
+  // member would be sent the same input, so the request fails here.
+  if (isInvalidRequestError(error)) return 'immediate-throw';
   if (isImmediateFailover(error)) {
     ctx.logger.debug(
       () =>
@@ -72,7 +87,6 @@ export function handleFailoverError(
     ctx.recordFail(subProfile.name, startTime, normalizedError);
     ctx.circuitBreaker.recordBackendFailure(subProfile.name, normalizedError);
     errors.push({ profile: subProfile.name, error: normalizedError });
-    ctx.failoverState.advanceFrom(requestOwner, currentIndex, numProfiles);
     return 'break';
   }
 
@@ -99,6 +113,5 @@ export function handleFailoverError(
   ctx.recordFail(subProfile.name, startTime, normalizedError);
   ctx.circuitBreaker.recordBackendFailure(subProfile.name, normalizedError);
   errors.push({ profile: subProfile.name, error: normalizedError });
-  ctx.failoverState.advanceFrom(requestOwner, currentIndex, numProfiles);
   return 'break';
 }

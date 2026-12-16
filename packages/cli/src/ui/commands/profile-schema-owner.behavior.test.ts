@@ -87,6 +87,17 @@ describe('profile schema owner', () => {
     const bucket = name.next?.[0];
     if (bucket?.kind !== 'value' || bucket.completer === undefined)
       throw new Error('Bucket completer is unavailable');
+    const initialBucketSuggestions = await bucket.completer(invocation, '', {
+      tokens: ['save', 'model', 'demo'],
+      partialToken: '',
+      hasTrailingSpace: true,
+      position: 3,
+    });
+    expect(initialBucketSuggestions.map(({ value }) => value)).toStrictEqual([
+      '{all}',
+      'owner-provider-bucket-a',
+      'bucket-b',
+    ]);
     const buckets = await bucket.completer(invocation, '', {
       tokens: ['save', 'model', 'demo', 'bucket-b'],
       partialToken: '',

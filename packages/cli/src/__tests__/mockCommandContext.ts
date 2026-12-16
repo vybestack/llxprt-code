@@ -99,6 +99,7 @@ function createUnavailableOAuthControl(): OAuthControl {
     ensureBucketsAuthenticated: unavailableOAuth,
     getAuthStatusWithBuckets: unavailableOAuth,
     setSessionBucket: unavailableOAuth,
+    selectStartingSlot: unavailableOAuth,
     getSessionBucket: unavailableOAuth,
     inspectAuthLock: unavailableOAuth,
     forceRecoverAuthLock: unavailableOAuth,

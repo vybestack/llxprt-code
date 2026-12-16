@@ -138,6 +138,25 @@ describe('core-factory keyring-primary OAuth (issue2704 #1)', () => {
     expect(await tokenStore.getToken('gemini')).toBeNull();
   });
 
+  it('propagates a keyring enumeration outage through the OAuth store', async () => {
+    const adapter = createMockKeyring();
+    let enumerationDown = false;
+    const tokenStore = createKeyringTokenStore(async () => ({
+      ...adapter,
+      async findCredentials(service: string) {
+        if (enumerationDown)
+          throw new Error('fixture keyring enumeration outage');
+        return adapter.findCredentials?.(service) ?? [];
+      },
+    }));
+
+    expect(await tokenStore.listBuckets('claudecode')).toStrictEqual([]);
+    enumerationDown = true;
+    await expect(tokenStore.listBuckets('claudecode')).rejects.toThrow(
+      'fixture keyring enumeration outage',
+    );
+  });
+
   it('stores token data in the keyring adapter, not the fallback dir', async () => {
     const mockKeyring = createMockKeyring();
     const tokenStore = createKeyringTokenStore(async () => mockKeyring);

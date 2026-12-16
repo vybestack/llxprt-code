@@ -96,7 +96,10 @@ export function createResponsesTerminalError(
 ): Error {
   const message =
     providerError?.message ?? 'OpenAI Responses API stream failed';
-  const status = terminalInputStatus(providerError);
+  const status =
+    findTerminalQuotaCode(providerError) !== undefined
+      ? 429
+      : terminalInputStatus(providerError);
   if (providerError === undefined || status === undefined) {
     return createStreamInterruptionError(message, {
       providerError,

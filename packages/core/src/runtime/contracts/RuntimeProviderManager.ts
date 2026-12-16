@@ -21,6 +21,7 @@ import type { ModelRegistry } from '../../models/registry.js';
 import type { ProviderRetryOperations } from './ProviderRetryOperations.js';
 import type { RuntimeTokenizerFactory } from './RuntimeTokenizerFactory.js';
 import type { RuntimeProvider } from './RuntimeProvider.js';
+import type { RoutingRequestSnapshot } from './RoutingRequestDiagnostics.js';
 import type { RuntimeModel } from './RuntimeModel.js';
 import type { Config } from '../../config/config.js';
 import type { NetworkFetch } from '../../utils/fetch.js';
@@ -68,6 +69,15 @@ export interface RuntimeProviderManager {
       profileId?: string,
     ) => ProviderRetryOperations,
   ) => void;
+  setAppliedOAuthProfile?(
+    profile:
+      | {
+          readonly providerName: string;
+          readonly profileName: string | null;
+          readonly selector: 'all' | readonly string[];
+        }
+      | undefined,
+  ): void;
   getActiveProvider(): RuntimeProvider | undefined;
   getActiveProviderName(): string | undefined;
   setActiveProvider(name: string): void | Promise<void>;
@@ -91,4 +101,6 @@ export interface RuntimeProviderManager {
   bindModelRegistry(registry: ModelRegistry): void;
   hasActiveProvider(): boolean;
   accumulateSessionTokens(providerName: string, usage: unknown): void;
+  /** Redacted trace of this manager's recent routed requests, oldest first. */
+  readRoutingRequests?(): readonly RoutingRequestSnapshot[];
 }

@@ -15,7 +15,13 @@
 export type CredentialBinding =
   | { kind: 'key-name'; keyName: string }
   | { kind: 'keyfile'; path: string }
-  | { kind: 'oauth'; provider: string; buckets: readonly string[] }
+  | {
+      kind: 'oauth';
+      provider: string;
+      buckets: readonly string[];
+      /** Every stored slot of `provider`; `buckets` is empty when set. */
+      bucketSelector?: 'all';
+    }
   | { kind: 'provider-default'; provider: string };
 
 /**

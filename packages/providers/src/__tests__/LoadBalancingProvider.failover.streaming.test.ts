@@ -26,18 +26,6 @@ async function* generateUniqueChunkAfterInitialFailure(
   yield { type: 'text' as const, content: 'unique-chunk' };
 }
 
-async function* generateRateLimitedThenNumberedResponse(
-  recordCall: () => number,
-): AsyncGenerator<IContent> {
-  const callCount = recordCall();
-  if (callCount === 1) {
-    const error = new Error('Rate limited') as Error & { status: number };
-    error.status = 429;
-    throw error;
-  }
-  yield { type: 'text' as const, content: `response-${callCount}` };
-}
-
 async function* generateSuccessfulSameBackendRetry(
   recordCall: () => number,
 ): AsyncGenerator<IContent> {
@@ -196,37 +184,49 @@ describe('LoadBalancingProvider - Failover Strategy', () => {
       });
     });
   });
-  describe('Sticky Failover Behavior - Issue #902', () => {
-    it('should track failover across requests via currentFailoverIndex', async () => {
-      // This test verifies sticky behavior by checking getCurrentFailoverIndex()
-      // after a failover. On success, it stays on the working backend. On 429
-      // immediate failover, it advances to the next index.
-      let callCount = 0;
+  describe('Ordered start - Issue #4149 (supersedes sticky failover #902)', () => {
+    function rateLimited(): Error {
+      const error = new Error('Rate limited') as Error & { status: number };
+      error.status = 429;
+      return error;
+    }
 
-      const mockProvider: IProvider = {
-        name: 'test-provider',
-        generateChatCompletion: () =>
-          generateRateLimitedThenNumberedResponse(() => ++callCount),
+    function backendNamed(
+      name: string,
+      visits: string[],
+      failFirstVisit: boolean,
+    ): IProvider {
+      let visited = 0;
+      return {
+        name,
+        async *generateChatCompletion(): AsyncGenerator<IContent> {
+          visits.push(name);
+          visited += 1;
+          if (failFirstVisit && visited === 1) throw rateLimited();
+          yield { type: 'text' as const, content: `served-by-${name}` };
+        },
         getModels: async () => [],
         getDefaultModel: () => 'test-model',
       };
+    }
 
-      providerManager.registerProvider(mockProvider);
-
-      const lbConfig: LoadBalancingProviderConfig = {
-        profileName: 'test-sticky',
+    function twoBackendConfig(
+      profileName: string,
+    ): LoadBalancingProviderConfig {
+      return {
+        profileName,
         strategy: 'failover',
         subProfiles: [
           {
             name: 'backend1',
-            providerName: 'test-provider',
+            providerName: 'provider-one',
             modelId: 'model1',
             baseURL: 'https://api.test.com',
             authToken: 'test-token-1',
           },
           {
             name: 'backend2',
-            providerName: 'test-provider',
+            providerName: 'provider-two',
             modelId: 'model2',
             baseURL: 'https://api.test.com',
             authToken: 'test-token-2',
@@ -234,70 +234,64 @@ describe('LoadBalancingProvider - Failover Strategy', () => {
         ],
         lbProfileEphemeralSettings: { failover_retry_count: 1 },
       };
+    }
 
-      const provider = new LoadBalancingProvider(lbConfig, providerManager);
-      const options: GenerateChatOptions = {
-        prompt: 'test prompt',
-        messages: [{ role: 'user' as const, content: 'test' }],
-      };
+    const options: GenerateChatOptions = {
+      prompt: 'test prompt',
+      messages: [{ role: 'user' as const, content: 'test' }],
+    };
 
-      // Request: backend1 fails with 429, failover to backend2, succeeds
-      const results1: IContent[] = [];
+    it('serves from the next backend when the first is rate limited', async () => {
+      const visits: string[] = [];
+      providerManager.registerProvider(
+        backendNamed('provider-one', visits, true),
+      );
+      providerManager.registerProvider(
+        backendNamed('provider-two', visits, false),
+      );
+      const provider = new LoadBalancingProvider(
+        twoBackendConfig('test-ordered'),
+        providerManager,
+      );
+
+      const results: IContent[] = [];
       for await (const chunk of provider.generateChatCompletion(options)) {
-        results1.push(chunk);
+        results.push(chunk);
       }
-      expect(results1).toHaveLength(1);
-      expect(callCount).toBe(2); // backend1 failed, backend2 succeeded
-      expect(provider.getCurrentFailoverIndex()).toBe(1);
+
+      expect(results).toHaveLength(1);
+      expect(visits).toStrictEqual(['provider-one', 'provider-two']);
     });
 
-    it('should keep currentFailoverIndex on the successful backend', async () => {
-      let callCount = 0;
-
-      const mockProvider: IProvider = {
-        name: 'test-provider',
-        generateChatCompletion: () =>
-          generateRateLimitedThenNumberedResponse(() => ++callCount),
-        getModels: async () => [],
-        getDefaultModel: () => 'test-model',
-      };
-
-      providerManager.registerProvider(mockProvider);
-
-      const lbConfig: LoadBalancingProviderConfig = {
-        profileName: 'test-reset',
-        strategy: 'failover',
-        subProfiles: [
-          {
-            name: 'backend1',
-            providerName: 'test-provider',
-            modelId: 'model1',
-            baseURL: 'https://api.test.com',
-            authToken: 'test-token-1',
-          },
-          {
-            name: 'backend2',
-            providerName: 'test-provider',
-            modelId: 'model2',
-            baseURL: 'https://api.test.com',
-            authToken: 'test-token-2',
-          },
-        ],
-        lbProfileEphemeralSettings: { failover_retry_count: 1 },
-      };
-
-      const provider = new LoadBalancingProvider(lbConfig, providerManager);
-      const options: GenerateChatOptions = {
-        prompt: 'test prompt',
-        messages: [{ role: 'user' as const, content: 'test' }],
-      };
-
-      // First request: fails on backend1, succeeds on backend2
+    it('starts the next request at the first backend even though another backend served the previous one', async () => {
+      const visits: string[] = [];
+      providerManager.registerProvider(
+        backendNamed('provider-one', visits, true),
+      );
+      providerManager.registerProvider(
+        backendNamed('provider-two', visits, false),
+      );
+      const provider = new LoadBalancingProvider(
+        twoBackendConfig('test-ordered-restart'),
+        providerManager,
+      );
       for await (const _chunk of provider.generateChatCompletion(options)) {
         // consume
       }
 
-      expect(provider.getCurrentFailoverIndex()).toBe(1);
+      const second: IContent[] = [];
+      for await (const chunk of provider.generateChatCompletion(options)) {
+        second.push(chunk);
+      }
+
+      expect(visits).toStrictEqual([
+        'provider-one',
+        'provider-two',
+        'provider-one',
+      ]);
+      expect(second).toStrictEqual([
+        { type: 'text', content: 'served-by-provider-one' },
+      ]);
     });
 
     it('retries 429 on the same backend before failing over (issue #2849)', async () => {

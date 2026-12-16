@@ -250,6 +250,7 @@ export interface ActiveExtension {
  */
 export interface FailoverContext {
   triggeringStatus?: number;
+  triggeringReason?: BucketFailureReason;
   authRetryTimeoutMs?: number;
   signal?: AbortSignal;
 }

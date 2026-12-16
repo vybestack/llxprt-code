@@ -195,20 +195,9 @@ describe('Issue 1616: getToken bucket peek loop', () => {
       'getProfileBuckets',
     ).mockResolvedValue(['default', 'claudius', 'vybestack']);
 
-    const setSessionBucketSpy = vi.spyOn(managerWithConfig, 'setSessionBucket');
-
     await managerWithConfig.getToken('anthropic');
 
-    expect(setSessionBucketSpy).toHaveBeenCalledWith(
-      'anthropic',
-      'default',
-      undefined,
-    );
-    expect(setSessionBucketSpy).toHaveBeenCalledWith(
-      'anthropic',
-      'claudius',
-      undefined,
-    );
+    expect(managerWithConfig.getSessionBucket('anthropic')).toBe('claudius');
   });
 
   it('should return null for multi-bucket profiles when no bucket has a valid token', async () => {

@@ -18,6 +18,7 @@ import { CommandKind } from './types.js';
 
 import type { OAuthControl } from '../contexts/OAuthControlContext.js';
 import { DebugLogger } from '@vybestack/llxprt-code-telemetry';
+import { appendRoutingDiagnostics } from './diagnosticsRouting.js';
 import type { ToolInfo } from '@vybestack/llxprt-code-agents';
 import path from 'node:path';
 import process from 'node:process';
@@ -246,6 +247,9 @@ function appendLoadBalancerStats(
     diagnostics.push(`- Active Model: ${lbStats.lastSelectedModel ?? 'none'}`);
     diagnostics.push(`- Total Requests: ${lbStats.totalRequests}`);
     appendProfileDistribution(diagnostics, lbStats);
+    diagnostics.push(
+      '_Active Sub-Profile and Profile Distribution describe which member was selected, not what was sent. See Routing Diagnostics for dispatch._',
+    );
 
     const accounting = reads.readTokenAccounting();
     if (accounting !== undefined) {
@@ -496,6 +500,7 @@ export function createDiagnosticsCommand(
           oauthAvailable,
         );
         appendLoadBalancerStats(diagnostics, logger, reads);
+        appendRoutingDiagnostics(diagnostics, snapshot.routingRequests);
 
         appendModelParameters(diagnostics, snapshot.modelParams);
 

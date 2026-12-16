@@ -189,6 +189,16 @@ export interface BucketFailoverOAuthManagerLike {
     bucket: string,
     metadata?: OAuthTokenRequestMetadata,
   ): void;
+  /**
+   * Records the slot an internal recovery step is working on. Unlike
+   * setSessionBucket it is not a user's starting-slot choice and is not
+   * ordered against one; owners without it treat every write as a session set.
+   */
+  setAttemptBucket?(
+    provider: string,
+    bucket: string,
+    metadata?: OAuthTokenRequestMetadata,
+  ): void;
   getOAuthToken(
     providerName: string,
     bucket?: string,

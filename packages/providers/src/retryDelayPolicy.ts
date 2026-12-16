@@ -9,6 +9,14 @@ import {
   isRetryableFailure,
 } from './retryFailureTaxonomy.js';
 
+import type { DebugLogger } from '@vybestack/llxprt-code-core/debug/DebugLogger.js';
+import type { StructuredErrorCategory } from '@vybestack/llxprt-code-core/core/turn.js';
+import { delay } from '@vybestack/llxprt-code-core/utils/delay.js';
+import type { RetryRequestContext } from './retryRequestContext.js';
+import type { RetryAction } from './retryFailoverLogic.js';
+import { createRetriesExhaustedError } from './retryExhaustion.js';
+import { getDelayDuration, hasRetryAfterHeader } from './retryAfterHeader.js';
+
 export {
   getDelayDuration,
   getRetryAfterDelayMs,
@@ -50,4 +58,66 @@ export function resolveFailoverReason(
     return `${consecutiveServerErrors} consecutive server errors`;
   }
   return `status ${errorStatus}`;
+}
+
+export async function decideRetryOrThrow(
+  error: unknown,
+  state: {
+    attempt: number;
+    currentDelay: number;
+  },
+  maxAttempts: number,
+  initialDelayMs: number,
+  shouldAttemptRefreshRetry: boolean,
+  signal: AbortSignal | undefined,
+  category: StructuredErrorCategory | undefined,
+  status: number | undefined,
+  request: RetryRequestContext,
+  config: {
+    readonly maxDelayMs: number;
+    trackThrottleWaitTime(ms: number): void;
+  },
+  logger: DebugLogger,
+): Promise<RetryAction> {
+  const shouldRetry = category !== 'authentication' && shouldRetryError(error);
+  if (
+    !shouldRetry &&
+    !shouldAttemptRefreshRetry &&
+    category !== 'authentication'
+  ) {
+    return { type: 'throw', error };
+  }
+  if (state.attempt >= maxAttempts) {
+    return {
+      type: 'throw',
+      error: createRetriesExhaustedError(
+        error,
+        state.attempt,
+        category,
+        status,
+      ),
+    };
+  }
+
+  if (!shouldRetry && !shouldAttemptRefreshRetry) {
+    return { type: 'throw', error };
+  }
+
+  const delayMs = getDelayDuration(error, state.currentDelay);
+  logger.debug(
+    () =>
+      `Retrying after ${delayMs}ms (attempt ${state.attempt}/${maxAttempts})`,
+  );
+
+  await delay(delayMs, signal);
+  request.recordWait(delayMs);
+  config.trackThrottleWaitTime(delayMs);
+
+  if (hasRetryAfterHeader(error)) {
+    state.currentDelay = initialDelayMs;
+  } else {
+    state.currentDelay = Math.min(config.maxDelayMs, state.currentDelay * 2);
+  }
+
+  return { type: 'continue' };
 }

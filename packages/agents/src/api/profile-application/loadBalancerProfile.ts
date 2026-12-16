@@ -10,8 +10,10 @@ import {
 } from '@vybestack/llxprt-code-providers';
 type ProfileAuthIntent = NonNullable<ResolvedSubProfile['auth']>;
 import {
+  AuthConfigSchema,
   type LoadBalancerProfile,
   type Profile,
+  type StandardProfile,
 } from '@vybestack/llxprt-code-settings';
 import {
   ProfileNotFoundError,
@@ -75,7 +77,7 @@ function ensureSubProfileIsNotLoadBalancer(
   subProfile: Profile,
   profileName: string,
   lbName: string,
-): void {
+): asserts subProfile is StandardProfile {
   if (isLoadBalancerProfile(subProfile)) {
     throw new Error(
       `Load balancer profile "${lbName}" cannot reference another loadbalancer profile "${profileName}"`,
@@ -162,25 +164,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function resolveSubProfileAuthIntent(
-  subProfile: unknown,
+  candidate: unknown,
+  profileName: string,
+  lbName: string,
 ): ProfileAuthIntent | undefined {
-  if (!isRecord(subProfile)) return undefined;
-  const candidate = subProfile.auth;
-  if (!isRecord(candidate)) {
-    return undefined;
+  if (candidate === undefined) return undefined;
+  const parsed = AuthConfigSchema.safeParse(candidate);
+  if (!isRecord(candidate) || !parsed.success) {
+    throw new Error(
+      `Load balancer profile "${lbName}" references profile "${profileName}" with invalid auth configuration`,
+      { cause: parsed.success ? undefined : parsed.error },
+    );
   }
-  if (candidate.type !== 'oauth' && candidate.type !== 'apikey') {
-    return undefined;
-  }
-  if (!Array.isArray(candidate.buckets)) {
-    return { type: candidate.type };
-  }
-  return {
-    type: candidate.type,
-    buckets: candidate.buckets.filter(
-      (bucket): bucket is string => typeof bucket === 'string',
-    ),
-  };
+  return parsed.data;
 }
 
 export async function resolveLoadBalancerSubProfile(
@@ -194,7 +190,11 @@ export async function resolveLoadBalancerSubProfile(
     subProfileEphemeralSettings,
     'auth-keyfile',
   );
-  const auth = resolveSubProfileAuthIntent(subProfile);
+  const auth = resolveSubProfileAuthIntent(
+    subProfile.auth,
+    profileName,
+    deps.lbName,
+  );
   const inlineToken =
     auth?.type === 'oauth'
       ? undefined

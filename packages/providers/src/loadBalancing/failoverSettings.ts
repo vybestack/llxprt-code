@@ -148,3 +148,19 @@ export function isImmediateFailoverError(error: unknown): boolean {
   }
   return status === 401 || status === 402 || status === 403;
 }
+
+/**
+ * The provider rejected the request body itself (400 or 422, or an
+ * `invalid_request_error` envelope). Unlike 401/402/403 or a throttle, nothing
+ * about the member is wrong, so no member should be tried with the same input.
+ */
+export function isInvalidRequestError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const failure = decodeRetryFailure(error);
+  if (failure.kind !== 'invalid_request') return false;
+  return (
+    failure.status === 400 ||
+    failure.status === 422 ||
+    failure.providerCode === 'invalid_request_error'
+  );
+}

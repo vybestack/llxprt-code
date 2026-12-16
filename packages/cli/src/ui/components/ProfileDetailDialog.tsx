@@ -10,7 +10,7 @@ import { Box, Text } from 'ink';
 import { SemanticColors } from '../colors.js';
 import { useResponsive } from '../hooks/useResponsive.js';
 import { useKeypress } from '../hooks/useKeypress.js';
-import type { Profile } from '@vybestack/llxprt-code-settings';
+import type { Profile, StandardProfile } from '@vybestack/llxprt-code-settings';
 import { getBorderStyle } from '../contexts/UnicodeRenderingContext.js';
 
 interface ProfileDetailDialogProps {
@@ -75,11 +75,9 @@ const SAFE_EPHEMERAL_KEYS = new Set([
 ]);
 
 // Type guard for load balancer profile
-function isLoadBalancerProfile(profile: Profile): profile is Profile & {
-  type: 'loadbalancer';
-  profiles: string[];
-  policy: string;
-} {
+function isLoadBalancerProfile(
+  profile: Profile,
+): profile is Extract<Profile, { type: 'loadbalancer' }> {
   const record = asRenderableRecord(profile);
   return (
     profile.type === 'loadbalancer' &&
@@ -333,9 +331,9 @@ const EphemeralSettingsSection: React.FC<{
   </Box>
 );
 
-const AuthConfigSection: React.FC<{
-  profile: Profile & { auth?: { type: string; buckets?: string[] } };
-}> = ({ profile }) => {
+const AuthConfigSection: React.FC<{ profile: StandardProfile }> = ({
+  profile,
+}) => {
   if (!profile.auth) return null;
 
   return (
@@ -344,16 +342,25 @@ const AuthConfigSection: React.FC<{
       <Text color={SemanticColors.text.primary}>
         {'  '}Type: {profile.auth.type}
       </Text>
-      {profile.auth.buckets != null && profile.auth.buckets.length > 0 && (
+      {profile.auth.bucketSelector === 'all' ? (
         <Text color={SemanticColors.text.primary}>
-          {'  '}Buckets: {profile.auth.buckets.join(', ')}
+          {'  '}Buckets: all OAuth buckets for this provider
         </Text>
+      ) : (
+        profile.auth.buckets != null &&
+        profile.auth.buckets.length > 0 && (
+          <Text color={SemanticColors.text.primary}>
+            {'  '}Buckets: {profile.auth.buckets.join(', ')}
+          </Text>
+        )
       )}
     </Box>
   );
 };
 
-const StandardProfileConfig: React.FC<{ profile: Profile }> = ({ profile }) => {
+const StandardProfileConfig: React.FC<{ profile: StandardProfile }> = ({
+  profile,
+}) => {
   const modelParams = asRenderableRecord(
     (profile as { modelParams?: unknown }).modelParams,
   );
