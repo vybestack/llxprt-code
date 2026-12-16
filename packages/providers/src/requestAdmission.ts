@@ -22,6 +22,7 @@ export function copyProviderRequestOptions(
     systemInstruction: input.systemInstruction,
     systemPromptAssembler: input.systemPromptAssembler,
     promptEnvelopeTransportToken: input.promptEnvelopeTransportToken,
+    oauthAttempt: input.oauthAttempt,
     onProviderError: input.onProviderError,
     onStreamLiveness: input.onStreamLiveness,
     readRetryAuthToken: input.readRetryAuthToken,

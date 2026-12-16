@@ -323,8 +323,12 @@ export class OAuthManager implements BucketFailoverOAuthManagerLike {
         ),
       listStoredBuckets: (name) => this.listBuckets(name),
       getToken: (name, metadata) => this.getToken(name, metadata),
-      forceRefreshToken: (name, failed, bucket) =>
-        this.forceRefreshToken(name, failed, bucket),
+      readAttemptToken: (name, slot) =>
+        this.foreground.accept((signal) =>
+          this.tokenAccessCoordinator.readAttemptToken(name, slot, signal),
+        ),
+      forceRefreshToken: (name, failed, bucket, reportSlotFailure) =>
+        this.forceRefreshToken(name, failed, bucket, reportSlotFailure),
       readActiveRouteScopes: (name) => this.readActiveRouteScopes?.(name),
       readCurrentProfileContext: (name) =>
         resolveCurrentProfileOAuthContext(
@@ -1022,6 +1026,7 @@ export class OAuthManager implements BucketFailoverOAuthManagerLike {
     providerName: string,
     failedAccessToken: string,
     bucket?: string,
+    reportSlotFailure = false,
   ): Promise<OAuthToken | null> {
     return this.foreground.accept((signal) =>
       this.tokenAccessCoordinator.forceRefreshToken(
@@ -1029,6 +1034,7 @@ export class OAuthManager implements BucketFailoverOAuthManagerLike {
         failedAccessToken,
         bucket,
         signal,
+        reportSlotFailure,
       ),
     );
   }

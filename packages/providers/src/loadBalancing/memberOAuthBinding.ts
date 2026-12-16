@@ -9,7 +9,6 @@ import type { GenerateChatOptions } from '../IProvider.js';
 import {
   ADMITTED_OAUTH_BINDING_KEY,
   issueAdmittedOAuthBinding,
-  type AdmittedOAuthBinding,
   type BucketSelector,
 } from '../auth/admittedOAuthBinding.js';
 import {
@@ -70,7 +69,7 @@ export function withMemberOAuthBinding(
 ): GenerateChatOptions {
   const selector = readMemberOAuthSelector(member);
   if (selector === undefined) return built;
-  const binding: AdmittedOAuthBinding = issueAdmittedOAuthBinding({
+  const binding = issueAdmittedOAuthBinding({
     providerName: member.providerName,
     memberName: member.name,
     selector,

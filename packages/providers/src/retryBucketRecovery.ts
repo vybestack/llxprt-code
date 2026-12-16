@@ -203,9 +203,12 @@ export async function* dispatchBoundWithoutRecovery(
   if (provider.transportAttemptOwnership !== 'physical')
     debitSend(request.budget);
   const routing = openSlotAttempt(request.options, recovery);
-  const dispatch = () => provider.generateChatCompletion(request.options);
+  const options =
+    recovery === undefined
+      ? request.options
+      : { ...request.options, oauthAttempt: recovery.bindAttempt() };
   try {
-    yield* recovery === undefined ? dispatch() : recovery.bind(dispatch);
+    yield* provider.generateChatCompletion(options);
     recordCurrentSlotSuccess(request.options, recovery, binding);
     routing?.end('success');
   } catch (error) {

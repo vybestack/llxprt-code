@@ -491,10 +491,7 @@ export class RetryOrchestrator implements IProvider {
       providerOwnsTransportAttempts(this.wrappedProvider),
       attemptOptions,
     );
-    const dispatch = () =>
-      this.wrappedProvider.generateChatCompletion(attemptOptions);
-    const stream =
-      recovery === undefined ? dispatch() : recovery.bind(dispatch);
+    const stream = this.wrappedProvider.generateChatCompletion(attemptOptions);
     const producedContent =
       this.config.streamingTimeoutMs > 0
         ? yield* guardStream(stream, {

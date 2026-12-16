@@ -14,7 +14,7 @@
  * @requirement R1.1, R1.2, R1.3, REQ-AUTH-001.1
  */
 
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { basename, join } from 'node:path';
 import {
@@ -792,6 +792,8 @@ export class KeyringTokenStore implements TokenStore {
   private async tryWinAuthFence(
     fence: string,
     owner: LockOwnerMetadata,
+    slotFence = basename(fence),
+    depth = 0,
   ): Promise<'won' | 'lost'> {
     if (await this.publishOwnerFile(fence, owner)) return 'won';
     const occupied = await this.readOwner(fence);
@@ -803,16 +805,15 @@ export class KeyringTokenStore implements TokenStore {
       return 'lost';
     }
 
-    // Serialize reclaimers of this exact dead generation. A delayed reclaimer
-    // must recheck under this guard so it cannot unlink a successor fence.
-    const identity = createHash('sha256')
-      .update(basename(fence))
-      .update('\0')
-      .update(occupied.ownerToken)
-      .digest('hex');
-    const guard = join(this.lockDir, `.auth-reclaim-${identity}`);
+    // Each level shares one guard for the physical provider/bucket lock.
+    // Recheck the observed generation under that guard before unlinking.
+    const nextDepth = depth + 1;
+    const guard = join(this.lockDir, `.auth-reclaim-${nextDepth}-${slotFence}`);
     const reclaimer = { ...owner, ownerToken: randomUUID() };
-    if ((await this.tryWinAuthFence(guard, reclaimer)) === 'lost')
+    if (
+      (await this.tryWinAuthFence(guard, reclaimer, slotFence, nextDepth)) ===
+      'lost'
+    )
       return 'lost';
     try {
       await this.removeOwnedFile(fence, occupied.ownerToken);

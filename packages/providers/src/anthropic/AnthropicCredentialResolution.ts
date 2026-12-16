@@ -15,7 +15,7 @@
  */
 
 import { CredentialResolutionError } from '@vybestack/llxprt-code-auth';
-import { readBoundOAuthAttempt } from '../auth/oauthAttemptBinding.js';
+import { matchOAuthAttempt } from '../auth/oauthAttemptBinding.js';
 import { isRuntimeAuthTokenProvider } from '../utils/authToken.js';
 import type { NormalizedGenerateChatOptions } from '../BaseProvider.js';
 import { createCredentialResolutionError } from '../utils/credentialResolutionError.js';
@@ -59,9 +59,8 @@ export async function resolveAnthropicClientAuthToken(input: {
   const { options, oauthManager, oauthProvider, preparedAuthToken } = input;
   if (
     preparedAuthToken !== undefined &&
-    (oauthManager === undefined ||
-      oauthProvider === undefined ||
-      readBoundOAuthAttempt(oauthManager, oauthProvider) === undefined)
+    matchOAuthAttempt(options.oauthAttempt, oauthManager, oauthProvider) ===
+      undefined
   )
     return preparedAuthToken;
   const runtimeToken = options.resolved.authToken;

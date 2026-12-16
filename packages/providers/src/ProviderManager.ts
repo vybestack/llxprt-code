@@ -41,7 +41,7 @@ import type {
 } from '@vybestack/llxprt-code-core/runtime/providerRuntimeContext.js';
 import type { RuntimeTokenizerFactory } from '@vybestack/llxprt-code-core/runtime/contracts/RuntimeTokenizerFactory.js';
 import { MissingProviderRuntimeError } from './errors.js';
-import { routingTraceStoreFor } from './routingTrace.js';
+import { RoutingTraceStore } from './routingTrace.js';
 import type { RuntimeProviderManager } from '@vybestack/llxprt-code-core';
 import type { RoutingRequestSnapshot } from '@vybestack/llxprt-code-core/runtime/contracts/index.js';
 import { DebugLogger } from '@vybestack/llxprt-code-core/debug/DebugLogger.js';
@@ -141,6 +141,7 @@ export class ProviderManager implements IProviderManager {
   private settingsService: SettingsService;
   private runtime?: ProviderRuntimeContext;
   private providerCapabilities: Map<string, ProviderCapabilities> = new Map();
+  private readonly routingTraces = new RoutingTraceStore();
   private tokenUsageTracker: TokenUsageTracker = new TokenUsageTracker();
   private capabilitiesService: ProviderCapabilitiesService;
   private aliasRefresher?: () => void;
@@ -384,7 +385,7 @@ export class ProviderManager implements IProviderManager {
       finalProvider = new RetryOrchestrator(
         finalProvider,
         undefined,
-        routingTraceStoreFor(this),
+        this.routingTraces,
       );
 
       // Then wrap with LoggingProviderWrapper if config is available
@@ -537,9 +538,10 @@ export class ProviderManager implements IProviderManager {
       readAdmittedOAuthBinding(options.metadata) !== undefined
     )
       return options;
+    const memberName = profile.profileName ?? '';
     const binding = issueAdmittedOAuthBinding({
       providerName,
-      memberName: profile.profileName ?? '',
+      memberName,
       revision: profile,
       selector:
         profile.selector === 'all'
@@ -558,7 +560,7 @@ export class ProviderManager implements IProviderManager {
         ...options.metadata,
         [ADMITTED_OAUTH_BINDING_KEY]: binding,
         authIntent: 'oauth',
-        profileId: binding.memberName,
+        profileId: memberName,
       },
     };
   }
@@ -645,7 +647,7 @@ export class ProviderManager implements IProviderManager {
     finalProvider = new RetryOrchestrator(
       finalProvider,
       undefined,
-      routingTraceStoreFor(this),
+      this.routingTraces,
     );
 
     // Then wrap with LoggingProviderWrapper for token tracking
@@ -802,9 +804,12 @@ export class ProviderManager implements IProviderManager {
     return this.providers.get(name);
   }
 
+  readonly beginRoutingTrace: RoutingTraceStore['begin'] = (input) =>
+    this.routingTraces.begin(input);
+
   /** Redacted trace of this manager's recent routed requests, oldest first. */
   readRoutingRequests(): readonly RoutingRequestSnapshot[] {
-    return routingTraceStoreFor(this).snapshot();
+    return this.routingTraces.snapshot();
   }
 
   private bindRequestProvider(provider: IProvider): IProvider {

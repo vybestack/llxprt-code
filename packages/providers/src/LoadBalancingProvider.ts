@@ -69,7 +69,6 @@ import { hasTransportAttemptRemaining } from './transportAttemptBudget.js';
 import {
   observeRoutingRequest,
   requireRoutingTrace,
-  routingTraceStoreFor,
   withRoutingMember,
 } from './routingTrace.js';
 import {
@@ -421,7 +420,7 @@ export class LoadBalancingProvider
     }
     this.resetTokenAccountingDiagnostics();
     const failover = this.config.strategy === 'failover';
-    const trace = routingTraceStoreFor(this.providerManager).begin({
+    const trace = this.providerManager.beginRoutingTrace({
       revisionOwner: this,
       policy: this.config.strategy,
       startReason: failover ? 'fresh-request' : 'round-robin-cursor',

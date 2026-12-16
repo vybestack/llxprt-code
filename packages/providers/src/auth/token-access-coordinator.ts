@@ -55,7 +55,6 @@ import {
   resolveImplicitBucketToCheck,
 } from './token-request-args.js';
 import type { OAuthManagerRuntimeMessageBusDeps } from './types.js';
-import { readBoundOAuthAttempt } from './oauthAttemptBinding.js';
 import { OAuthSlotRefreshError } from '../errors.js';
 
 const logger = new DebugLogger('llxprt:oauth:token');
@@ -242,35 +241,39 @@ export class TokenAccessCoordinator {
     );
   }
 
-  /** Which bucket and request scope a token read targets, after any slot binding. */
+  async readAttemptToken(
+    providerName: string,
+    slot: string,
+    signal: AbortSignal,
+  ): Promise<OAuthToken | null> {
+    if (
+      !this.providerRegistry.getProvider(providerName) ||
+      this.isOAuthDisabledForProvider(
+        providerName,
+        this.providerRegistry.hasExplicitInMemoryOAuthState(providerName),
+      )
+    )
+      return null;
+    return this.getOAuthTokenForRequest(
+      providerName,
+      true,
+      slot,
+      undefined,
+      signal,
+      'report-slot-failure',
+    );
+  }
+
+  /** Which bucket and request scope a token read targets. */
   private async resolveRequestTarget(
     providerName: string,
     bucket: string | unknown,
   ): Promise<{
     explicitBucket: boolean;
-    boundSlot?: true;
     bucket: string | unknown;
     effectiveMetadata: OAuthTokenRequestMetadata | undefined;
   }> {
     const requested = resolveTokenRequestBucket(bucket);
-    const bound = readBoundOAuthAttempt(this.facadeRef, providerName);
-    if (
-      !requested.explicitBucket &&
-      bound !== undefined &&
-      (requested.requestMetadata?.profileId === undefined ||
-        bound.scopeKey ===
-          this.bucketManager.getSessionBucketScopeKey(
-            providerName,
-            requested.requestMetadata,
-          ))
-    ) {
-      return {
-        explicitBucket: true,
-        boundSlot: true,
-        bucket: bound.slot,
-        effectiveMetadata: requested.requestMetadata,
-      };
-    }
     const effectiveMetadata = await this.resolveEffectiveMetadata(
       providerName,
       requested.explicitBucket,
@@ -444,6 +447,7 @@ export class TokenAccessCoordinator {
     bucket: string | unknown,
     effectiveMetadata: OAuthTokenRequestMetadata | undefined,
     signal?: AbortSignal,
+    refreshFailureMode: 'return-null' | 'report-slot-failure' = 'return-null',
   ): Promise<OAuthToken | null> {
     const bucketToUse = explicitBucket
       ? (bucket as string)
@@ -454,9 +458,7 @@ export class TokenAccessCoordinator {
         bucketToUse,
         signal,
         this.proactiveRenewalManager,
-        readBoundOAuthAttempt(this.facadeRef, providerName) === undefined
-          ? 'return-null'
-          : 'report-slot-failure',
+        refreshFailureMode,
       );
     } catch (error) {
       if (signal || error instanceof OAuthSlotRefreshError) throw error;
@@ -544,7 +546,6 @@ export class TokenAccessCoordinator {
     const {
       explicitBucket,
       bucket: pinnedBucket,
-      boundSlot,
       effectiveMetadata,
     } = await this.resolveRequestTarget(providerName, bucket);
     const authRequestContext = explicitBucket
@@ -565,7 +566,6 @@ export class TokenAccessCoordinator {
       );
       return token;
     }
-    if (boundSlot === true) return null;
 
     // @fix issue1616: Peek other profile buckets before triggering full re-auth.
     // Only for implicit (session-resolved) requests — explicit bucket requests
@@ -953,6 +953,7 @@ export class TokenAccessCoordinator {
     failedAccessToken: string,
     bucket?: string,
     signal?: AbortSignal,
+    reportSlotFailure = false,
   ): Promise<OAuthToken | null> {
     if (!this.providerRegistry.getProvider(providerName)) {
       logger.debug(
@@ -988,10 +989,9 @@ export class TokenAccessCoordinator {
         bucket: effectiveBucket,
       },
     );
-    const isBound =
-      readBoundOAuthAttempt(this.facadeRef, providerName) !== undefined;
     if (!lockAcquired) {
-      if (isBound) throw new OAuthSlotRefreshError('lock-wait-failed');
+      if (reportSlotFailure)
+        throw new OAuthSlotRefreshError('lock-wait-failed');
       return null;
     }
 
@@ -1017,12 +1017,12 @@ export class TokenAccessCoordinator {
         this.proactiveRenewalManager,
         signal,
       );
-      if (isBound && refreshed === null)
+      if (reportSlotFailure && refreshed === null)
         throw new OAuthSlotRefreshError('refresh-failed');
       return refreshed;
     } catch (refreshError) {
       if (signal?.aborted === true) throw refreshError;
-      if (isBound) throw new OAuthSlotRefreshError('refresh-failed');
+      if (reportSlotFailure) throw new OAuthSlotRefreshError('refresh-failed');
       rethrowIfStoreOutage(refreshError);
       logger.debug(
         () =>
