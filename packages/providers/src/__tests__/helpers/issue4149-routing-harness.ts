@@ -141,9 +141,10 @@ function requestUrl(input: Parameters<NetworkFetch>[0]): string {
 }
 
 function classifyTarget(url: string): WireTarget {
-  if (url.startsWith(ANTHROPIC_ORIGIN)) return 'opus';
-  if (url.startsWith(CODEX_BASE_URL)) return 'codex';
-  if (url.startsWith(OPENAI_BASE_URL)) return 'gpt';
+  const origin = URL.parse(url)?.origin;
+  if (origin === ANTHROPIC_ORIGIN) return 'opus';
+  if (origin === new URL(CODEX_BASE_URL).origin) return 'codex';
+  if (origin === new URL(OPENAI_BASE_URL).origin) return 'gpt';
   return 'unknown';
 }
 

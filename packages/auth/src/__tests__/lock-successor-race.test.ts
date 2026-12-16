@@ -485,6 +485,33 @@ describe('auth lock recovery successor races', () => {
     expect(await fs.readdir(lockDir)).toStrictEqual([]);
   });
 
+  it('respects a live per-slot reclaim guard after the dead fence generation changes', async () => {
+    const store = new KeyringTokenStore({
+      secureStore: createInMemorySecureStore(),
+      lockDir,
+    });
+    await writeOwner(deadOwner());
+    const fencePath = `${lockPath}.fence`;
+    const deadFence = serializeOwnerMetadata({
+      ...deadOwner(),
+      ownerToken: 'later-dead-fence',
+    });
+    await fs.writeFile(fencePath, deadFence);
+    const guard = join(lockDir, '.auth-reclaim-1-codex-auth.lock.fence');
+    await fs.writeFile(guard, serializeOwnerMetadata(await liveSuccessor()));
+
+    const busy = await store.forceRecoverAuthLock('codex', 'default');
+
+    expect(busy.recovered).toBe(false);
+    expect(await fs.readFile(fencePath, 'utf8')).toBe(deadFence);
+
+    await fs.writeFile(guard, serializeOwnerMetadata(deadOwner()));
+    expect(
+      (await store.forceRecoverAuthLock('codex', 'default')).recovered,
+    ).toBe(true);
+    expect(await fs.readdir(lockDir)).toStrictEqual([]);
+  });
+
   it('serializes a subprocess commit with force and publication, then evicts the live subprocess', async () => {
     const child = spawn(
       process.execPath,

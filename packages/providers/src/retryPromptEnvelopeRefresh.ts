@@ -82,10 +82,14 @@ export class RetryPromptEnvelopeRefresh {
     // #3444: the first attempt sends the options exactly as received;
     // every retry replaces the spent prompt-envelope transport token
     // with a freshly projected one before linking the attempt signal.
+    const boundOptions =
+      recovery === undefined
+        ? options
+        : { ...options, oauthAttempt: recovery.bindAttempt() };
     const sendOptions =
       this.attempt === 1
-        ? { options, releaseIfUnsent: undefined }
-        : await this.refresh(provider, options, signal, recovery);
+        ? { options: boundOptions, releaseIfUnsent: undefined }
+        : await this.refresh(provider, boundOptions, signal);
     this.unsentRelease = sendOptions.releaseIfUnsent;
     if (signal.aborted) throw createAbortError(signal.reason);
     this.options = withRequestSignal(sendOptions.options, signal);
@@ -96,13 +100,10 @@ export class RetryPromptEnvelopeRefresh {
     provider: IProvider,
     options: GenerateChatOptions,
     signal: AbortSignal,
-    recovery: BucketRequestSession | undefined,
   ): ReturnType<typeof refreshPromptEnvelopeForRetry> {
     // The projection resolves the credential the retry will send, so it reads
     // the slot this retry is bound to, not the one the previous attempt used.
-    const project = () => refreshPromptEnvelopeForRetry(provider, options);
-    const pending =
-      recovery === undefined ? project() : recovery.readInCurrentSlot(project);
+    const pending = refreshPromptEnvelopeForRetry(provider, options);
     try {
       return await raceWithAbort(pending, signal);
     } catch (error) {

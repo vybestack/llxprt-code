@@ -15,6 +15,7 @@
 
 import { describe, it, expect } from 'bun:test';
 import {
+  FakeNetwork,
   FOUR_PERCENT_LEFT_HEADERS,
   GPT_API_KEY,
   RoutingHarness,
@@ -92,13 +93,16 @@ describe('issue #4149 baseline: harness validity', () => {
     ]);
   });
 
-  it('refuses any URL outside the two fixture origins', async () => {
-    const harness = await RoutingHarness.create();
+  it.each([
+    'https://example.invalid/v1/anything',
+    'https://api.anthropic.com.example.invalid/v1/messages',
+    'https://api.anthropic.com@fixture.invalid/v1/messages',
+    'https://api.anthropic.com:444/v1/messages',
+  ])('refuses the non-fixture origin in %s', async (url) => {
+    const network = new FakeNetwork();
 
-    await expect(
-      harness.network.fetch('https://example.invalid/v1/anything', {}),
-    ).rejects.toThrow('non-fixture URL');
-    expect(harness.network.sends).toHaveLength(0);
+    await expect(network.fetch(url, {})).rejects.toThrow('non-fixture URL');
+    expect(network.sends).toHaveLength(0);
   });
 
   it('does not launch an interactive login when every stored slot is present', async () => {

@@ -533,17 +533,6 @@ export class RoutingTraceStore {
   }
 }
 
-const stores = new WeakMap<object, RoutingTraceStore>();
-
-/** The store one provider manager (one agent) owns. */
-export function routingTraceStoreFor(manager: object): RoutingTraceStore {
-  const known = stores.get(manager);
-  if (known !== undefined) return known;
-  const created = new RoutingTraceStore();
-  stores.set(manager, created);
-  return created;
-}
-
 /** The trace a request carries, whether stamped for the request or a member. */
 export function readRoutingTrace(
   metadata: Record<string, unknown> | undefined,

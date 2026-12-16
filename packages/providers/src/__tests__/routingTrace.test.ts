@@ -22,7 +22,7 @@ import type { GenerateChatOptions } from '../IProvider.js';
 import { AuthLockUnavailableError } from '../errors.js';
 import {
   observeRoutingRequest,
-  routingTraceStoreFor,
+  RoutingTraceStore,
   type RoutingRequestTrace,
 } from '../routingTrace.js';
 import {
@@ -47,10 +47,10 @@ function optionsWith(
 }
 
 function beginRequest(
-  owner: object,
+  owner: RoutingTraceStore,
   options: GenerateChatOptions = optionsWith(),
 ): RoutingRequestTrace {
-  return routingTraceStoreFor(owner).begin({
+  return owner.begin({
     revisionOwner: owner,
     policy: 'failover',
     startReason: 'fresh-request',
@@ -76,7 +76,7 @@ async function failSentAttempt(
 
 describe('routing trace classification of a sent attempt', () => {
   it('reports quota only when the provider says the quota is exhausted', async () => {
-    const owner = {};
+    const owner = new RoutingTraceStore();
     const trace = beginRequest(owner);
     await failSentAttempt(
       trace,
@@ -87,7 +87,7 @@ describe('routing trace classification of a sent attempt', () => {
       rejection(429, { error: { code: 'rate_limit_exceeded' } }),
     );
 
-    const [first, second] = routingTraceStoreFor(owner).snapshot()[0].attempts;
+    const [first, second] = owner.snapshot()[0].attempts;
 
     expect(first).toMatchObject({
       result: 'provider-rejected',
@@ -100,7 +100,7 @@ describe('routing trace classification of a sent attempt', () => {
   });
 
   it('keeps provider text, credentials and other error fields out of the snapshot', async () => {
-    const owner = {};
+    const owner = new RoutingTraceStore();
     await failSentAttempt(
       beginRequest(owner),
       Object.assign(
@@ -115,7 +115,7 @@ describe('routing trace classification of a sent attempt', () => {
       ),
     );
 
-    const text = JSON.stringify(routingTraceStoreFor(owner).snapshot());
+    const text = JSON.stringify(owner.snapshot());
 
     expect(text).toContain('payment');
     for (const leaked of [
@@ -133,7 +133,7 @@ describe('routing trace classification of a sent attempt', () => {
 describe('routing trace transport boundary', () => {
   it('counts a request only when it reaches the fetch of an open attempt', async () => {
     const reached: string[] = [];
-    const owner = {};
+    const owner = new RoutingTraceStore();
     const base = optionsWith(async (input) => {
       reached.push(String(input));
       return new Response('ok');
@@ -149,20 +149,20 @@ describe('routing trace transport boundary', () => {
     attempt.end('success');
     await fetch('https://wire.test/after-the-attempt');
 
-    const [request] = routingTraceStoreFor(owner).snapshot();
+    const [request] = owner.snapshot();
     expect(reached).toHaveLength(3);
     expect(request.actualSends).toBe(1);
     expect(request.attempts[0]).toMatchObject({ sent: true, result: 'served' });
   });
 
   it('records an attempt that never reached the fetch as not sent', () => {
-    const owner = {};
+    const owner = new RoutingTraceStore();
     const trace = beginRequest(owner);
     const attempt = trace.member(1).openAttempt(1, 2, optionsWith());
 
     attempt.end('error', new Error('no credential'));
 
-    const [request] = routingTraceStoreFor(owner).snapshot();
+    const [request] = owner.snapshot();
     expect(request.actualSends).toBe(0);
     expect(request.attempts[0]).toMatchObject({
       sent: false,
@@ -173,10 +173,10 @@ describe('routing trace transport boundary', () => {
 
 describe('routing trace credential failures that sent nothing', () => {
   function unsentResult(error: unknown): string | undefined {
-    const owner = {};
+    const owner = new RoutingTraceStore();
     const trace = beginRequest(owner);
     trace.member(1).openAttempt(1, 2, optionsWith()).end('error', error);
-    return routingTraceStoreFor(owner).snapshot()[0]?.attempts[0]?.result;
+    return owner.snapshot()[0]?.attempts[0]?.result;
   }
 
   it('reports a login lock that could not be acquired apart from a missing credential', () => {
@@ -186,7 +186,7 @@ describe('routing trace credential failures that sent nothing', () => {
   });
 
   it('settles the request as a credential outcome when the lock wait ended it', () => {
-    const owner = {};
+    const owner = new RoutingTraceStore();
     const trace = beginRequest(owner);
     trace
       .member(1)
@@ -194,22 +194,20 @@ describe('routing trace credential failures that sent nothing', () => {
       .end('error', new AuthLockUnavailableError('lock held'));
     trace.finish(new AuthLockUnavailableError('lock held'));
 
-    expect(routingTraceStoreFor(owner).snapshot()[0]?.outcome).toBe(
-      'credential-missing',
-    );
+    expect(owner.snapshot()[0]?.outcome).toBe('credential-missing');
   });
 });
 
 describe('routing trace bounds', () => {
   it('keeps only the newest requests', () => {
-    const owner = {};
+    const owner = new RoutingTraceStore();
     for (let index = 0; index <= ROUTING_REQUEST_HISTORY_LIMIT + 2; index++) {
       beginRequest(owner)
         .member(index + 1)
         .passOver('health-skip');
     }
 
-    const snapshot = routingTraceStoreFor(owner).snapshot();
+    const snapshot = owner.snapshot();
 
     expect(snapshot).toHaveLength(ROUTING_REQUEST_HISTORY_LIMIT);
     expect(
@@ -218,31 +216,31 @@ describe('routing trace bounds', () => {
   });
 
   it('counts entries beyond the per-request limit instead of keeping them', () => {
-    const owner = {};
+    const owner = new RoutingTraceStore();
     const trace = beginRequest(owner);
     for (let index = 0; index < ROUTING_ATTEMPT_LIMIT + 6; index++) {
       trace.member(1).passOver('health-skip');
     }
 
-    const [request] = routingTraceStoreFor(owner).snapshot();
+    const [request] = owner.snapshot();
 
     expect(request.attempts).toHaveLength(ROUTING_ATTEMPT_LIMIT);
     expect(request.omittedAttempts).toBe(6);
   });
 
   it('keeps one agent owner from seeing another owner requests', () => {
-    const first = {};
-    const second = {};
+    const first = new RoutingTraceStore();
+    const second = new RoutingTraceStore();
     beginRequest(first);
 
-    expect(routingTraceStoreFor(first).snapshot()).toHaveLength(1);
-    expect(routingTraceStoreFor(second).snapshot()).toHaveLength(0);
+    expect(first.snapshot()).toHaveLength(1);
+    expect(second.snapshot()).toHaveLength(0);
   });
 });
 
 describe('routing trace request lifecycle', () => {
   it('continues one trace when the same request record is presented again', () => {
-    const owner = {};
+    const owner = new RoutingTraceStore();
     const options = optionsWith(undefined, { [RETRY_REQUEST_CONTEXT_KEY]: {} });
 
     const first = beginRequest(owner, options);
@@ -254,11 +252,11 @@ describe('routing trace request lifecycle', () => {
 
     expect(replay).toBe(first);
     expect(fresh).not.toBe(first);
-    expect(routingTraceStoreFor(owner).snapshot()).toHaveLength(2);
+    expect(owner.snapshot()).toHaveLength(2);
   });
 
   it('settles as served on completion, as the failure when it throws, and as aborted when the consumer leaves', async () => {
-    const owner = {};
+    const owner = new RoutingTraceStore();
     async function* completes(): AsyncGenerator<number> {
       yield 1;
     }
@@ -293,20 +291,20 @@ describe('routing trace request lifecycle', () => {
       break;
     }
 
-    expect(
-      routingTraceStoreFor(owner)
-        .snapshot()
-        .map((request) => request.outcome),
-    ).toStrictEqual(['served', 'failed', 'aborted']);
+    expect(owner.snapshot().map((request) => request.outcome)).toStrictEqual([
+      'served',
+      'failed',
+      'aborted',
+    ]);
   });
 
   it('passes a member over for a TPM reading as a skip with no send', () => {
-    const owner = {};
+    const owner = new RoutingTraceStore();
     const trace = beginRequest(owner);
 
     trace.member(1).passOver('tpm-skip');
 
-    const [request] = routingTraceStoreFor(owner).snapshot();
+    const [request] = owner.snapshot();
     expect(request.attempts).toStrictEqual([
       {
         memberOrdinal: 1,
@@ -322,7 +320,7 @@ describe('routing trace request lifecycle', () => {
 
 describe('routing diagnostics beyond the retained attempt list', () => {
   it('counts distinct visits after truncation and reports even an omitted budget stop', async () => {
-    const owner = {};
+    const owner = new RoutingTraceStore();
     const sent = ROUTING_ATTEMPT_LIMIT + 1;
     const { options, budget, release } = attachTransportAttemptBudget(
       optionsWith(),
@@ -340,14 +338,12 @@ describe('routing diagnostics beyond the retained attempt list', () => {
     trace.finish(error);
     release();
 
-    expect(routingTraceStoreFor(owner).snapshot()[0]).toMatchObject({
+    expect(owner.snapshot()[0]).toMatchObject({
       outcome: 'budget-stop',
       actualSends: sent,
       rotationVisits: sent,
       omittedAttempts: 3,
     });
-    expect(routingTraceStoreFor(owner).snapshot()[0].attempts).toHaveLength(
-      ROUTING_ATTEMPT_LIMIT,
-    );
+    expect(owner.snapshot()[0].attempts).toHaveLength(ROUTING_ATTEMPT_LIMIT);
   });
 });

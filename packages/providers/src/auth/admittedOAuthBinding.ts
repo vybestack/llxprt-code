@@ -5,7 +5,7 @@
  */
 
 import type { FailoverContext } from '@vybestack/llxprt-code-core/config/config.js';
-import type { IContent } from '@vybestack/llxprt-code-core/services/history/IContent.js';
+import type { BoundOAuthAttempt } from './oauthAttemptBinding.js';
 
 /**
  * What a member declared it may use: an ordered list of slot names, or every
@@ -43,29 +43,39 @@ export interface AdmittedOAuthBinding {
 
 export const ADMITTED_OAUTH_BINDING_KEY = 'admittedOAuthBinding';
 
-const issued = new WeakMap<object, AdmittedOAuthBinding>();
+class IssuedOAuthBinding {
+  readonly #binding: AdmittedOAuthBinding;
+
+  constructor(binding: AdmittedOAuthBinding) {
+    const selector: BucketSelector =
+      binding.selector.kind === 'all'
+        ? Object.freeze({ kind: 'all' })
+        : Object.freeze({
+            kind: 'ordered',
+            slots: Object.freeze([...binding.selector.slots]),
+          });
+    this.#binding = Object.freeze({ ...binding, selector });
+  }
+
+  static read(candidate: unknown): AdmittedOAuthBinding | undefined {
+    return typeof candidate === 'object' &&
+      candidate !== null &&
+      #binding in candidate
+      ? candidate.#binding
+      : undefined;
+  }
+}
 
 export function issueAdmittedOAuthBinding(
   binding: AdmittedOAuthBinding,
-): AdmittedOAuthBinding {
-  const selector: BucketSelector =
-    binding.selector.kind === 'all'
-      ? Object.freeze({ kind: 'all' })
-      : Object.freeze({
-          kind: 'ordered',
-          slots: Object.freeze([...binding.selector.slots]),
-        });
-  const frozen = Object.freeze({ ...binding, selector });
-  issued.set(frozen, frozen);
-  return frozen;
+): object {
+  return Object.freeze(new IssuedOAuthBinding(binding));
 }
 
 export function readAdmittedOAuthBinding(
   metadata: Record<string, unknown> | undefined,
 ): AdmittedOAuthBinding | undefined {
-  const candidate = metadata?.[ADMITTED_OAUTH_BINDING_KEY];
-  if (typeof candidate !== 'object' || candidate === null) return undefined;
-  return issued.get(candidate);
+  return IssuedOAuthBinding.read(metadata?.[ADMITTED_OAUTH_BINDING_KEY]);
 }
 
 /**
@@ -93,15 +103,7 @@ export interface BucketRequestSession {
   currentSlotOrdinal(): number;
   currentSlot(): string;
   unvisitedAlternativeCount(): number;
-  /** Runs one dispatch with its credential reads bound to the current slot. */
-  bind(
-    createStream: () => AsyncIterableIterator<IContent>,
-  ): AsyncIterableIterator<IContent>;
-  /**
-   * Runs a credential read, such as a prompt re-projection, against the slot
-   * the next send is bound to rather than the owner's implicit choice.
-   */
-  readInCurrentSlot<T>(read: () => Promise<T>): Promise<T>;
+  bindAttempt(): BoundOAuthAttempt;
   /** Records the slot that completed service. Older requests cannot replace newer ones. */
   recordSuccess(): void;
   /**

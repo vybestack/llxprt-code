@@ -54,10 +54,15 @@ export interface OAuthSlotRecoveryDeps {
     providerName: string,
     metadata?: OAuthTokenRequestMetadata,
   ): Promise<string | null>;
+  readAttemptToken(
+    providerName: string,
+    slot: string,
+  ): Promise<OAuthToken | null>;
   forceRefreshToken(
     providerName: string,
     failedAccessToken: string,
     bucket: string | undefined,
+    reportSlotFailure: boolean,
   ): Promise<OAuthToken | null>;
   readActiveRouteScopes(
     providerName: string,
@@ -94,21 +99,18 @@ export class OAuthSlotRecovery {
       active === undefined
         ? this.deps.bucketManager.readFailoverHandler(providerName, metadata)
         : active.handler;
-    const inCurrentSlot = <T>(read: () => Promise<T>): Promise<T> =>
-      active === undefined ? read() : active.readInCurrentSlot(read);
     return {
       readRetryAuthToken: async () =>
-        (await inCurrentSlot(() =>
-          this.deps.getToken(providerName, metadata),
-        )) ?? '',
+        (active === undefined
+          ? await this.deps.getToken(providerName, metadata)
+          : (await active.readCurrentToken())?.access_token) ?? '',
       handleAuthError: async (context) => {
-        await inCurrentSlot(() =>
-          this.deps.forceRefreshToken(
-            providerName,
-            context.failedAccessToken,
-            active?.currentSlot() ??
-              this.deps.bucketManager.getSessionBucket(providerName, metadata),
-          ),
+        await this.deps.forceRefreshToken(
+          providerName,
+          context.failedAccessToken,
+          active?.currentSlot() ??
+            this.deps.bucketManager.getSessionBucket(providerName, metadata),
+          active !== undefined,
         );
       },
       tryBucketFailover: async (context) =>
@@ -251,8 +253,11 @@ export class OAuthSlotRecovery {
     return new OAuthRequestSession({
       owner: this.deps.owner,
       providerName,
-      scopeKey,
-      metadata,
+      readToken: (slot) => this.deps.readAttemptToken(providerName, slot),
+      matchesScope: (requested) =>
+        requested.profileId === undefined ||
+        bucketManager.getSessionBucketScopeKey(providerName, requested) ===
+          scopeKey,
       slots,
       startSlot,
       handler,

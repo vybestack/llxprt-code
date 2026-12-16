@@ -26,6 +26,9 @@ export interface ResolveAuthOptions {
   runtimeId?: string;
   profileId?: string;
   authIntent?: 'oauth' | 'apikey';
+  readOAuthToken?: (
+    metadata: OAuthTokenRequestMetadata,
+  ) => Promise<OAuthToken | null | undefined>;
 }
 
 export interface AuthPrecedenceConfig {

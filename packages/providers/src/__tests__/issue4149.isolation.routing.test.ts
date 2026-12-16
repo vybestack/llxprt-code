@@ -19,6 +19,7 @@ import {
   runRequest,
   visitOrder,
   type MemberSpec,
+  type WireReply,
   type WireScript,
 } from './helpers/issue4149-routing-harness.js';
 
@@ -47,6 +48,33 @@ describe('issue #4149 isolation: parent credentials never reach a member', () =>
       'sk-ant-oat01-parent-leak',
     );
     expect(harness.network.trace()).toStrictEqual(['opus/a']);
+  });
+});
+
+describe('issue #4149 isolation: credential binding follows the request', () => {
+  it('keeps an independent OAuth read unbound during a slot send', async () => {
+    const harness = await RoutingHarness.create({
+      storedSlots: ['a', 'default'],
+    });
+    const expected = await harness.oauth.getOAuthToken('claudecode', 'default');
+    if (expected === null)
+      throw new Error('Expected a stored default fixture credential');
+    let independentRead: string | undefined;
+    harness.network.respondWith(async (): Promise<WireReply> => {
+      independentRead = (await harness.oauth.getOAuthToken('claudecode'))
+        ?.access_token;
+      return 'ok';
+    });
+
+    await runRequest(
+      harness.standaloneOpus(),
+      harness.requestOptions('claudecode', {
+        metadata: { profileId: harness.opusMember.name },
+      }),
+    );
+
+    expect(harness.network.trace()).toStrictEqual(['opus/a']);
+    expect(independentRead).toBe(expected.access_token);
   });
 });
 

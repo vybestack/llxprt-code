@@ -47,6 +47,7 @@ export type ProviderToolset = ToolDeclaration[];
  */
 import type { ProviderRetryOperations } from '@vybestack/llxprt-code-core/runtime/contracts/ProviderRetryOperations.js';
 import type { BucketRequestRecovery } from './auth/admittedOAuthBinding.js';
+import type { BoundOAuthAttempt } from './auth/oauthAttemptBinding.js';
 
 export interface GenerateChatOptions
   extends ProviderRetryOperations,
@@ -67,6 +68,7 @@ export interface GenerateChatOptions
   onStreamLiveness?: (event: StreamLivenessEvent) => void;
   metadata?: Record<string, unknown>;
   promptEnvelopeTransportToken?: object;
+  oauthAttempt?: BoundOAuthAttempt;
   resolved?: {
     model?: string;
     baseURL?: string;

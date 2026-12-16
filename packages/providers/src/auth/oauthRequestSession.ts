@@ -5,21 +5,18 @@
  */
 
 import type { FailoverContext } from '@vybestack/llxprt-code-core/config/config.js';
-import type { IContent } from '@vybestack/llxprt-code-core/services/history/IContent.js';
-import type { OAuthTokenRequestMetadata } from '@vybestack/llxprt-code-auth';
+import type { OAuthToken } from './types.js';
 import type { BucketFailoverHandlerImpl } from './BucketFailoverHandlerImpl.js';
 import type { BucketRequestSession } from './admittedOAuthBinding.js';
-import {
-  bindStreamToOAuthAttempt,
-  runInOAuthAttempt,
-  type BoundOAuthAttempt,
-} from './oauthAttemptBinding.js';
+import type { BoundOAuthAttempt } from './oauthAttemptBinding.js';
 
 export interface OAuthRequestSessionDeps {
   readonly owner: object;
   readonly providerName: string;
-  readonly scopeKey: string;
-  readonly metadata: OAuthTokenRequestMetadata | undefined;
+  readonly readToken: (slot: string) => Promise<OAuthToken | null>;
+  readonly matchesScope: (
+    metadata: Parameters<BoundOAuthAttempt['readToken']>[0],
+  ) => boolean;
   readonly slots: readonly string[];
   readonly startSlot: string;
   /** Present only when more than one slot can rotate. */
@@ -63,26 +60,21 @@ export class OAuthRequestSession implements BucketRequestSession {
     return this.deps.handler?.unvisitedAlternativeCount() ?? 0;
   }
 
-  private attempt(): BoundOAuthAttempt {
+  bindAttempt(): BoundOAuthAttempt {
+    const slot = this.currentSlot();
+    this.dispatchedSlot = slot;
     return {
       owner: this.deps.owner,
       providerName: this.deps.providerName,
-      scopeKey: this.deps.scopeKey,
-      slot: this.currentSlot(),
+      readToken: async (metadata) =>
+        this.deps.matchesScope(metadata)
+          ? this.deps.readToken(slot)
+          : undefined,
     };
   }
 
-  bind(
-    createStream: () => AsyncIterableIterator<IContent>,
-  ): AsyncIterableIterator<IContent> {
-    const attempt = this.attempt();
-    this.dispatchedSlot = attempt.slot;
-    return bindStreamToOAuthAttempt(attempt, createStream);
-  }
-
-  /** Runs a credential read for the slot the request is currently working on. */
-  readInCurrentSlot<T>(read: () => Promise<T>): Promise<T> {
-    return runInOAuthAttempt(this.attempt(), read);
+  readCurrentToken(): Promise<OAuthToken | null> {
+    return this.deps.readToken(this.currentSlot());
   }
 
   recordSuccess(): void {
