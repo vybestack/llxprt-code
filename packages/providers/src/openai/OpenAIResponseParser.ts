@@ -428,6 +428,7 @@ export function parseStreamingReasoningDelta(
   delta: OpenAI.Chat.Completions.ChatCompletionChunk.Choice.Delta | undefined,
   logger: DebugLogger,
   fieldName?: string,
+  extractKimiTools = true,
 ): { thinking: ThinkingBlock | null; toolCalls: ToolCallBlock[] } {
   if (delta == null) {
     return { thinking: null, toolCalls: [] };
@@ -442,10 +443,9 @@ export function parseStreamingReasoningDelta(
   }
 
   // Extract Kimi K2 tool calls embedded in reasoning_content (fixes issue #749)
-  const { cleanedText, toolCalls } = extractKimiToolCallsFromText(
-    captured.content,
-    logger,
-  );
+  const { cleanedText, toolCalls } = extractKimiTools
+    ? extractKimiToolCallsFromText(captured.content, logger)
+    : { cleanedText: captured.content, toolCalls: [] };
 
   // For streaming, preserve whitespace-only content for proper formatting (issue #721)
   // Only return null if the cleaned text is empty (length 0)

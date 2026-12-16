@@ -463,28 +463,48 @@ describe('completion notice lifecycle recovery', () => {
 });
 
 describe('terminal task history retention', () => {
-  it('bounds cancelled history without claiming notification delivery or aborting active work', () => {
+  it('retains unacknowledged cancellation notices beyond the history limit and prunes them after acknowledgement', () => {
     const manager = new AsyncTaskManager(1);
     for (let i = 0; i < 6; i++) {
       register(manager, `cancel-${i}`);
       manager.cancelTask(`cancel-${i}`);
     }
     register(manager, 'active');
-    expect(manager.getAllTasks()).toHaveLength(3);
+    // An unacknowledged terminal row is an unread completion notice and is
+    // never evictable, even over the limit: all six cancellation notices
+    // stay pending. Before this fix cancelled rows were silently evicted and
+    // the parent never learned the task had ended.
+    expect(manager.getAllTasks()).toHaveLength(7);
+    expect(manager.getPendingNotifications()).toHaveLength(6);
     expect(manager.getTask('cancel-5')?.notifiedAt).toBeUndefined();
     expect(manager.getTask('active')?.abortController?.signal.aborted).toBe(
       false,
     );
+    for (const id of [
+      'cancel-0',
+      'cancel-1',
+      'cancel-2',
+      'cancel-3',
+      'cancel-4',
+      'cancel-5',
+    ]) {
+      manager.markNotified(id);
+    }
     expect(manager.getPendingNotifications()).toHaveLength(0);
+    // Acknowledged rows are evictable again: only the limit (2 * 1) plus the
+    // running task remain.
+    expect(manager.getAllTasks()).toHaveLength(3);
+    expect(manager.getTask('active')).toBeDefined();
   });
 
-  it('protects an unread oldest result while evicting other eligible rows', () => {
+  it('protects an unread oldest result while evicting acknowledged rows', () => {
     const manager = new AsyncTaskManager(1);
     register(manager, 'unread');
     complete(manager, 'unread');
     for (let i = 0; i < 5; i++) {
       register(manager, `eligible-${i}`);
       manager.cancelTask(`eligible-${i}`);
+      manager.markNotified(`eligible-${i}`);
     }
     expect(manager.getAllTasks()).toHaveLength(2);
     expect(

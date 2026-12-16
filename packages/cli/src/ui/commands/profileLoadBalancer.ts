@@ -224,6 +224,19 @@ function validateBucketArgs(
   return null;
 }
 
+function createModelAuthConfig(
+  selectsAllBuckets: boolean,
+  bucketNames: readonly string[],
+): Parameters<Agent['saveProfileSnapshot']>[1] {
+  if (selectsAllBuckets) {
+    return { auth: { type: 'oauth', bucketSelector: 'all' } };
+  }
+  if (bucketNames.length > 0) {
+    return { auth: { type: 'oauth', buckets: [...bucketNames] } };
+  }
+  return undefined;
+}
+
 export async function saveModelProfile(
   parts: readonly string[],
   readProvider: () => string | null | undefined,
@@ -235,7 +248,7 @@ export async function saveModelProfile(
       type: 'message',
       messageType: 'error',
       content:
-        'Usage: /profile save model "<profile-name>" [bucket1] [bucket2] ...',
+        'Usage: /profile save model "<profile-name>" [{all} | bucket1 [bucket2] ...]',
     };
   }
 
@@ -258,7 +271,7 @@ export async function saveModelProfile(
       type: 'message',
       messageType: 'error',
       content:
-        'Usage: /profile save model "<profile-name>" [bucket1] [bucket2] ...',
+        'Usage: /profile save model "<profile-name>" [{all} | bucket1 [bucket2] ...]',
     };
   }
 
@@ -267,14 +280,23 @@ export async function saveModelProfile(
     return nameError;
   }
 
-  const bucketValidationError = validateBucketArgs(bucketArgs);
+  const selectsAllBuckets = bucketArgs.includes('{all}');
+  if (selectsAllBuckets && bucketArgs.length !== 1) {
+    return {
+      type: 'message',
+      messageType: 'error',
+      content: '{all} cannot be combined with ordered bucket names',
+    };
+  }
+  const orderedBucketArgs = selectsAllBuckets ? [] : bucketArgs;
+  const bucketValidationError = validateBucketArgs(orderedBucketArgs);
   if (bucketValidationError) {
     return bucketValidationError;
   }
 
-  if (bucketArgs.length > 0) {
+  if (orderedBucketArgs.length > 0) {
     const bucketError = await verifyBucketsExist(
-      bucketArgs,
+      orderedBucketArgs,
       readProvider,
       listBuckets,
     );
@@ -284,11 +306,10 @@ export async function saveModelProfile(
   }
 
   try {
-    const authConfig =
-      bucketArgs.length > 0
-        ? { auth: { type: 'oauth' as const, buckets: bucketArgs } }
-        : undefined;
-
+    const authConfig = createModelAuthConfig(
+      selectsAllBuckets,
+      orderedBucketArgs,
+    );
     await saveSnapshot(profileName, authConfig);
     return {
       type: 'message',

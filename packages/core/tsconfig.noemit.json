@@ -143,6 +143,7 @@
     "src/services/__tests__/asyncTask.integration.test.ts",
     "src/services/asyncTaskAutoTrigger.test.ts",
     "src/services/asyncTaskManager.test.ts",
+    "src/services/asyncTaskManager.watchdog.test.ts",
     "src/services/asyncTaskReminderService.test.ts",
     "src/services/asyncTaskShellNotification.test.ts",
     "src/services/contextManager.test.ts",

@@ -31,6 +31,9 @@ export function deriveCredentialBindings(
           kind: 'oauth',
           provider: document.provider,
           buckets: document.auth.buckets ?? [],
+          ...('bucketSelector' in document.auth
+            ? { bucketSelector: 'all' as const }
+            : {}),
         },
       ],
       warnings: [],

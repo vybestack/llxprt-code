@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import {
-  afterAll,
   afterEach,
   beforeAll,
   beforeEach,
@@ -12,7 +11,7 @@ import {
   expect,
   it,
 } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Config } from '@vybestack/llxprt-code-core/config/config.js';
@@ -27,8 +26,10 @@ import {
 import { bindProviderAliasIdentity } from '@vybestack/llxprt-code-providers/composition/aliasProviderFactory.js';
 import { buildProviderContributionRegistry } from '@vybestack/llxprt-code-providers/composition/runtimePlugins/index.js';
 import {
+  isLoadBalancerProfile,
   ProfileManager,
   SettingsService,
+  type StandardProfile,
 } from '@vybestack/llxprt-code-settings';
 import {
   startLocalForwardProxy,
@@ -41,6 +42,7 @@ import { toConfigParameters } from '../agentConfig.adapter.js';
 import { createAgent } from '../createAgent.js';
 import { fromConfig } from '../fromConfig.js';
 import { useOwnedCredentials } from './helpers/owned-credential-fixture.js';
+import { makeToken } from './helpers/provider-auth-fixtures.js';
 
 const SETTLE_LIMIT_MS = 5_000;
 
@@ -58,6 +60,41 @@ class KeepingFetchProvider extends OpenAIProvider {
     this.keep(options.invocation.fetch);
     yield { speaker: 'ai', blocks: [{ type: 'text', text: 'kept' }] };
   }
+}
+
+const OAUTH_HOST = 'fixture.anthropic.com';
+const OAUTH_MODEL = 'claude-opus-4-20250514';
+const CHILD_SLOT = 'sk-ant-oat01-fixture-child';
+
+function respondToOAuth(request: ForwardProxyRequest): Response {
+  if (request.path === '/v1/messages') {
+    if (request.headers.authorization !== `Bearer ${CHILD_SLOT}`) {
+      return Response.json(
+        {
+          type: 'error',
+          error: {
+            type: 'authentication_error',
+            message: 'Unexpected fixture credential',
+          },
+        },
+        { status: 401 },
+      );
+    }
+    return Response.json({
+      id: 'msg_fixture',
+      type: 'message',
+      role: 'assistant',
+      model: OAUTH_MODEL,
+      content: [{ type: 'text', text: 'from-oauth-fixture' }],
+      stop_reason: 'end_turn',
+      stop_sequence: null,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    });
+  }
+  return Response.json({
+    data: [{ id: OAUTH_MODEL, type: 'model', display_name: 'Fixture' }],
+    has_more: false,
+  });
 }
 
 function respond(host: string, request: ForwardProxyRequest): Response {
@@ -105,20 +142,22 @@ describe('owner transport below the root', () => {
   const credentials = useOwnedCredentials();
   const proxies: LocalForwardProxy[] = [];
   const cleanups: Array<() => Promise<void>> = [];
-  const previousPrompts = process.env.LLXPRT_PROMPTS_DIR;
-  let promptDirectory: string;
   let directory: string;
 
   beforeAll(async () => {
-    promptDirectory = await mkdtemp(join(tmpdir(), 'owner-transport-prompts-'));
-    process.env.LLXPRT_PROMPTS_DIR = promptDirectory;
-    await initializePromptSystem();
-  });
-
-  afterAll(async () => {
-    if (previousPrompts === undefined) delete process.env.LLXPRT_PROMPTS_DIR;
-    else process.env.LLXPRT_PROMPTS_DIR = previousPrompts;
-    await rm(promptDirectory, { recursive: true, force: true });
+    const configHome = process.env.LLXPRT_CONFIG_HOME;
+    if (process.env.LLXPRT_TEST_STORAGE_ISOLATED !== '1' || !configHome) {
+      throw new Error('Owner transport tests require isolated storage');
+    }
+    const previousPromptsDir = process.env.LLXPRT_PROMPTS_DIR;
+    process.env.LLXPRT_PROMPTS_DIR = join(configHome, 'prompts');
+    try {
+      await initializePromptSystem();
+    } finally {
+      if (previousPromptsDir === undefined)
+        delete process.env.LLXPRT_PROMPTS_DIR;
+      else process.env.LLXPRT_PROMPTS_DIR = previousPromptsDir;
+    }
   });
 
   beforeEach(async () => {
@@ -142,7 +181,10 @@ describe('owner transport below the root', () => {
       Object.fromEntries(
         hosts.map((host) => [
           host,
-          (request: ForwardProxyRequest) => respond(host, request),
+          (request: ForwardProxyRequest) =>
+            host === OAUTH_HOST
+              ? respondToOAuth(request)
+              : respond(host, request),
         ]),
       ),
     );
@@ -158,24 +200,62 @@ describe('owner transport below the root', () => {
       readonly parentHost: string;
     }
 
-    async function createParent(letter: 'a' | 'b'): Promise<ParentRoot> {
+    async function createParent(
+      letter: 'a' | 'b',
+      oauth = false,
+    ): Promise<ParentRoot> {
       const parentHost = `model-${letter}.invalid`;
-      const childHost = `child-${letter}.invalid`;
+      const childHost = oauth ? OAUTH_HOST : `child-${letter}.invalid`;
       const proxy = await startProxy(parentHost, childHost);
       const root = join(directory, letter);
       const profileDirectory = join(root, 'profiles');
       const subagentDirectory = join(root, 'subagents');
       const profiles = new ProfileManager(profileDirectory);
-      await profiles.saveProfile('child-profile', {
-        version: 1,
-        provider: 'openai',
-        model: 'child-model',
-        modelParams: {},
-        ephemeralSettings: {
-          'auth-key': 'test-key',
-          'base-url': `http://${childHost}/v1`,
-        },
-      });
+      if (oauth) {
+        const configHome = process.env.LLXPRT_CONFIG_HOME;
+        if (configHome === undefined)
+          throw new Error('Missing fixture config home');
+        await writeFile(
+          join(configHome, 'settings.json'),
+          JSON.stringify({ oauthEnabledProviders: { claudecode: true } }),
+        );
+        const tokens = credentials().authority.createTokenStore();
+        await tokens.saveToken(
+          'claudecode',
+          makeToken(CHILD_SLOT),
+          'child-slot',
+        );
+        await tokens.saveToken(
+          'claudecode',
+          makeToken('sk-ant-oat01-fixture-unused'),
+          'unused-slot',
+        );
+      }
+      await profiles.saveProfile(
+        'child-profile',
+        oauth
+          ? {
+              version: 1,
+              provider: 'claudecode',
+              model: OAUTH_MODEL,
+              modelParams: {},
+              ephemeralSettings: {
+                'base-url': `http://${childHost}`,
+                streaming: 'disabled',
+              },
+              auth: { type: 'oauth', bucketSelector: 'all' },
+            }
+          : {
+              version: 1,
+              provider: 'openai',
+              model: 'child-model',
+              modelParams: {},
+              ephemeralSettings: {
+                'auth-key': 'test-key',
+                'base-url': `http://${childHost}/v1`,
+              },
+            },
+      );
       await new SubagentManager(subagentDirectory, profiles).saveSubagent(
         'proxied-child',
         'child-profile',
@@ -238,6 +318,87 @@ describe('owner transport below the root', () => {
         .execute(new AbortController().signal);
       expect(outcome.error).toBeUndefined();
     }
+
+    it('rejects a directly applied snapshot with conflicting selectors', async () => {
+      const root = await createParent('a', true);
+      const invalid = Object.defineProperty(
+        {
+          version: 1,
+          provider: 'claudecode',
+          model: OAUTH_MODEL,
+          modelParams: {},
+          ephemeralSettings: { 'base-url': `http://${OAUTH_HOST}` },
+        } satisfies StandardProfile,
+        'auth',
+        {
+          value: {
+            type: 'oauth',
+            bucketSelector: 'all',
+            buckets: ['child-slot'],
+          },
+          enumerable: true,
+        },
+      );
+
+      await expect(
+        root.agent.profiles.applySnapshot(invalid, {
+          profileName: 'child-profile',
+        }),
+      ).rejects.toThrow(
+        'OAuth auth cannot specify both buckets and bucketSelector',
+      );
+      expect(
+        root.proxy
+          .requestsTo(OAUTH_HOST)
+          .filter(({ method }) => method === 'POST'),
+      ).toStrictEqual([]);
+    });
+
+    function oauthBearers(proxy: LocalForwardProxy): Array<string | undefined> {
+      return proxy
+        .requestsTo(OAUTH_HOST)
+        .filter(
+          ({ path, method }) => path === '/v1/messages' && method === 'POST',
+        )
+        .map(({ headers }) => headers.authorization);
+    }
+
+    it('uses the saved all-buckets selector for foreground generation', async () => {
+      const root = await createParent('a', true);
+
+      await root.agent.profiles.load('child-profile');
+
+      expect(await root.agent.generate('Use the loaded profile')).toContain(
+        'from-oauth-fixture',
+      );
+      expect(oauthBearers(root.proxy)).toStrictEqual([`Bearer ${CHILD_SLOT}`]);
+    });
+
+    it('uses the applied OAuth slots after the saved profile is edited', async () => {
+      const root = await createParent('a', true);
+      await root.agent.profiles.load('child-profile');
+      const profiles = new ProfileManager(join(directory, 'a', 'profiles'));
+      const profile = await profiles.loadProfile('child-profile');
+      if (isLoadBalancerProfile(profile))
+        throw new Error('Expected a standard fixture profile');
+      await profiles.saveProfile('child-profile', {
+        ...profile,
+        auth: { type: 'oauth', buckets: ['unused-slot'] },
+      });
+
+      expect(await root.agent.generate('Use the applied profile')).toContain(
+        'from-oauth-fixture',
+      );
+      expect(oauthBearers(root.proxy)).toStrictEqual([`Bearer ${CHILD_SLOT}`]);
+    });
+
+    it('uses the admitted all-buckets credential for a child messages POST', async () => {
+      const root = await createParent('a', true);
+
+      await runChild(root);
+
+      expect(oauthBearers(root.proxy)).toStrictEqual([`Bearer ${CHILD_SLOT}`]);
+    });
 
     it('sends each child request through its own parent proxy and leaves the parent network open afterwards', async () => {
       const left = await createParent('a');

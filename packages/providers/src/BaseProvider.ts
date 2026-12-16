@@ -12,6 +12,7 @@ import {
 } from '@vybestack/llxprt-code-core/runtime/RuntimeInvocationContext.js';
 import { composeProviderOwner, type ProviderOwner } from './providerOwner.js';
 import { copyProviderRequestOptions } from './requestAdmission.js';
+import { matchOAuthAttempt } from './auth/oauthAttemptBinding.js';
 /**
  * Base provider class with authentication precedence logic
  */
@@ -907,7 +908,12 @@ export abstract class BaseProvider implements IProvider {
     token: ResolvedAuthToken;
     failure?: CredentialResolutionError;
   }> {
-    if (!resolveAuthentication)
+    const bound = matchOAuthAttempt(
+      providedOptions.oauthAttempt,
+      this.baseProviderConfig.oauthManager,
+      this.baseProviderConfig.oauthProvider,
+    );
+    if (!resolveAuthentication && bound === undefined)
       return { token: providedOptions.resolved?.authToken ?? '' };
     const runtimeId = providedOptions.invocation?.runtimeId;
     const { authIntent } = providedOptions.metadata ?? {};
@@ -917,6 +923,7 @@ export abstract class BaseProvider implements IProvider {
         providedOptions.resolved?.baseURL ?? resolvedBaseURL,
       ),
       runtimeId,
+      ...(bound === undefined ? {} : { readOAuthToken: bound.readToken }),
       ...(typeof profileId === 'string' ? { profileId } : {}),
       ...(authIntent === 'oauth' || authIntent === 'apikey'
         ? { authIntent }

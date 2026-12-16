@@ -62,8 +62,10 @@ export interface AuthLockRecoveryResult {
   readonly cleanupDiagnostic?: string;
 }
 
-export interface ForceRecoverOptions {
-  readonly acknowledgeAllStopped: boolean;
+export interface AuthLockLease {
+  readonly release: () => Promise<void>;
+  /** Serialize credential storage and owner state updates with lock mutation. */
+  readonly runWhileOwned: <T>(operation: () => Promise<T>) => Promise<T>;
 }
 
 /**
@@ -107,6 +109,7 @@ export interface TokenStore {
    * List all buckets for a specific provider
    * @param provider - The provider name
    * @returns Array of bucket names for the provider
+   * @throws When the store cannot enumerate buckets
    */
   listBuckets(provider: string): Promise<string[]>;
 
@@ -144,7 +147,7 @@ export interface TokenStore {
    * @param options - Optional configuration for lock behavior
    *   - waitMs: Maximum time to wait for lock (default: 60000ms)
    *   - bucket: Optional bucket name for multi-account support
-   * @returns true if lock was acquired, false otherwise
+   * @returns the acquisition lease, or false. Non-force stores may return true.
    */
   acquireAuthLock(
     provider: string,
@@ -153,14 +156,14 @@ export interface TokenStore {
       bucket?: string;
       onWait?: () => Promise<boolean>;
     },
-  ): Promise<boolean>;
+  ): Promise<AuthLockLease | boolean>;
 
   /**
-   * Release the auth lock for a provider
+   * Release a boolean acquisition from a store without force recovery
    * @param provider - The provider name
    * @param bucket - Optional bucket name for multi-account support
    */
-  releaseAuthLock(provider: string, bucket?: string): Promise<void>;
+  releaseAuthLock?(provider: string, bucket?: string): Promise<void>;
 
   /**
    * Optionally inspect the auth lock status for a provider+bucket without
@@ -179,15 +182,12 @@ export interface TokenStore {
   ): Promise<AuthLockRecoveryResult>;
 
   /**
-   * Force-remove a stuck auth lock.
-   * Refuses verified-live owners.
-   * For legacy/malformed/unverifiable residue, requires explicit acknowledgment
-   * that all LLxprt processes sharing the path have been stopped.
-   * Removes only the lock file, never tokens.
+   * Remove one explicitly named auth lock, even for a live owner, after
+   * rechecking the file under the mutation fence. Never removes credentials.
+   * Stores advertising this capability must issue acquisition-specific leases.
    */
   forceRecoverAuthLock?(
     provider: string,
-    bucket?: string,
-    options?: ForceRecoverOptions,
+    bucket: string,
   ): Promise<AuthLockRecoveryResult>;
 }

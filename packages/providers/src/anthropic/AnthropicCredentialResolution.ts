@@ -15,6 +15,8 @@
  */
 
 import { CredentialResolutionError } from '@vybestack/llxprt-code-auth';
+import { matchOAuthAttempt } from '../auth/oauthAttemptBinding.js';
+import { isRuntimeAuthTokenProvider } from '../utils/authToken.js';
 import type { NormalizedGenerateChatOptions } from '../BaseProvider.js';
 import { createCredentialResolutionError } from '../utils/credentialResolutionError.js';
 import { isAnthropicOAuthBaseURL } from './AnthropicEndpointUtils.js';
@@ -43,6 +45,30 @@ export function createAnthropicMissingCredentialError(
     remediation:
       'No Anthropic API key resolved. Set an API key with /key or /keyfile (or ANTHROPIC_API_KEY) to use the Anthropic API.',
   });
+}
+
+export async function resolveAnthropicClientAuthToken(input: {
+  options: NormalizedGenerateChatOptions;
+  providerName: string;
+  oauthProvider: string | undefined;
+  oauthManager: object | undefined;
+  oauthEligible: boolean;
+  preparedAuthToken: string | undefined;
+  readFallback: () => Promise<string>;
+}): Promise<string> {
+  const { options, oauthManager, oauthProvider, preparedAuthToken } = input;
+  if (
+    preparedAuthToken !== undefined &&
+    matchOAuthAttempt(options.oauthAttempt, oauthManager, oauthProvider) ===
+      undefined
+  )
+    return preparedAuthToken;
+  const runtimeToken = options.resolved.authToken;
+  if (typeof runtimeToken === 'string' && runtimeToken.trim() !== '')
+    return runtimeToken;
+  return isRuntimeAuthTokenProvider(runtimeToken)
+    ? resolveAnthropicCredential({ ...input, readToken: runtimeToken.provide })
+    : input.readFallback();
 }
 
 export async function resolveAnthropicCredential(input: {

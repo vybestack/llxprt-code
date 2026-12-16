@@ -12,7 +12,12 @@ import type {
   RuntimeProviderManager,
 } from '@vybestack/llxprt-code-core';
 import type { OAuthManager } from '@vybestack/llxprt-code-providers/auth.js';
-import type { Profile, SettingsService } from '@vybestack/llxprt-code-settings';
+import {
+  AuthConfigSchema,
+  type Profile,
+  isLoadBalancerProfile,
+  type SettingsService,
+} from '@vybestack/llxprt-code-settings';
 import { applyProfileCascade } from './profileApplication.js';
 import {
   finishProfileApplication,
@@ -50,6 +55,43 @@ function assembleProfileParameterCommands(owner: SessionSettingsOwner): {
 
 type PreparedProfile = Awaited<ReturnType<typeof finishProfileApplication>>;
 
+/**
+ * A directly applied snapshot skips the profile parser, so its auth block is
+ * checked here: a selector and a bucket list cannot coexist.
+ */
+function assertValidProfileAuth(profile: Profile): void {
+  if ('auth' in profile && profile.auth !== undefined) {
+    AuthConfigSchema.parse(profile.auth);
+  }
+}
+
+export function publishAppliedOAuthProfile(
+  manager: RuntimeProviderManager,
+  profile: Profile,
+  profileName: string | null,
+  effectiveProvider = profile.provider,
+): void {
+  const auth = isLoadBalancerProfile(profile) ? undefined : profile.auth;
+  const selector =
+    auth?.type === 'oauth' ? (auth.bucketSelector ?? auth.buckets) : undefined;
+  manager.setAppliedOAuthProfile?.(
+    selector !== undefined &&
+      selector.length > 0 &&
+      effectiveProvider === profile.provider
+      ? { providerName: effectiveProvider, profileName, selector }
+      : undefined,
+  );
+}
+
+function replacePreparedProfile(
+  state: { current?: PreparedProfile },
+  prepared: PreparedProfile,
+): Promise<void> {
+  const previous = state.current;
+  state.current = prepared;
+  return previous?.cancelAndJoin() ?? Promise.resolve();
+}
+
 export function assembleProfileApplication(
   settings: SettingsService,
   manager: RuntimeProviderManager,
@@ -63,12 +105,12 @@ export function assembleProfileApplication(
   ) => Promise<PreparedProfileFacade | void> = async () => {},
   assertAdmission: () => void = () => {},
 ): AgentProfileApplication {
-  const keys = manager.getProviderKeys();
-  let installed: PreparedProfile | undefined;
+  const installed: { current?: PreparedProfile } = {};
   return queueProfileApplications(
     profiles,
     async (profile, options, signal) => {
       signal.throwIfAborted();
+      assertValidProfileAuth(profile);
       const restore = checkpointProviderTransition(
         settingsOwner,
         settings,
@@ -88,7 +130,7 @@ export function assembleProfileApplication(
           switchProvider,
           assembleModelSelection(settingsOwner),
           assembleProfileParameterCommands(settingsOwner),
-          (name) => keys.getKey(name),
+          (name) => manager.getProviderKeys().getKey(name),
         );
         signal.throwIfAborted();
         prepared = await finishProfileApplication(
@@ -105,8 +147,11 @@ export function assembleProfileApplication(
         facade = await committed(prepared.result, signal);
         signal.throwIfAborted();
       } catch (error) {
-        await rollbackProfilePreparation(error, facade, restore, () =>
-          modelPublication.rollback(),
+        await rollbackProfilePreparation(
+          error,
+          facade,
+          restore,
+          modelPublication.rollback,
         );
         throw error;
       }
@@ -114,18 +159,15 @@ export function assembleProfileApplication(
         return await publishPreparedProfile(
           prepared,
           facade,
-          () => modelPublication.commit(),
-          () => {
-            const previous = installed;
-            installed = prepared;
-            return previous?.cancelAndJoin() ?? Promise.resolve();
-          },
+          modelPublication.commit,
+          publishAppliedOAuthProfile.bind(null, manager, profile),
+          () => replacePreparedProfile(installed, prepared),
         );
       } finally {
         modelPublication.rollback();
       }
     },
-    () => installed?.cancelAndJoin() ?? Promise.resolve(),
+    () => installed.current?.cancelAndJoin() ?? Promise.resolve(),
     assertAdmission,
   );
 }
@@ -169,6 +211,7 @@ async function publishPreparedProfile(
   prepared: Awaited<ReturnType<typeof finishProfileApplication>>,
   facade: PreparedProfileFacade | void,
   publishModel: () => void,
+  publishOAuth: (profileName: string | null, effectiveProvider: string) => void,
   replaceRenewals: () => Promise<void>,
 ): Promise<ProfileLoadResult> {
   facade?.publish();
@@ -177,6 +220,11 @@ async function publishPreparedProfile(
   for (const publish of [
     replaceRenewals,
     prepared.commit,
+    () =>
+      publishOAuth(
+        prepared.result.profileName ?? null,
+        prepared.result.providerName,
+      ),
     publishModel,
     prepared.publish,
     () => facade?.retire(),

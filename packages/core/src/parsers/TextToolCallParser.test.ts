@@ -5,11 +5,40 @@
  */
 
 import { describe, it, expect } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { GemmaToolCallParser } from './TextToolCallParser.js';
 
 const parser = new GemmaToolCallParser();
 
 describe('GemmaToolCallParser', () => {
+  it('preserves ordinary JSON-first prose without hanging while scanning braces', () => {
+    const parserUrl = new URL('./TextToolCallParser.ts', import.meta.url);
+    const script = `
+      import { GemmaToolCallParser } from ${JSON.stringify(parserUrl.href)};
+      const result = new GemmaToolCallParser().parse('{"name":"example"} prose {not a tool call');
+      console.log(JSON.stringify(result.cleanedContent));
+    `;
+    const child = spawnSync(process.execPath, ['-e', script], {
+      encoding: 'utf8',
+      timeout: 2000,
+    });
+
+    if (child.status !== 0) {
+      throw new Error(
+        `Child failed: status=${child.status}, signal=${child.signal}, error=${child.error?.message ?? 'none'}, stderr=${child.stderr}, stdout=${child.stdout}`,
+      );
+    }
+    expect(child.stdout.trim()).toBe(
+      JSON.stringify('{"name":"example"} prose {not a tool call'),
+    );
+  });
+
+  it('strips an unfinished tool call whose opening brace is at index zero', () => {
+    const result = parser.parse('{"name":"search","arguments":{"query":"open"');
+
+    expect(result.cleanedContent).toBe('');
+  });
+
   it('should parse single tool call', () => {
     const content =
       'Here is the result:\n[TOOL_REQUEST]\nlist_directory {"path": "/home"}\n[TOOL_REQUEST_END]';

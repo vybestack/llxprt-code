@@ -22,6 +22,7 @@ export function copyProviderRequestOptions(
     systemInstruction: input.systemInstruction,
     systemPromptAssembler: input.systemPromptAssembler,
     promptEnvelopeTransportToken: input.promptEnvelopeTransportToken,
+    oauthAttempt: input.oauthAttempt,
     onProviderError: input.onProviderError,
     onStreamLiveness: input.onStreamLiveness,
     readRetryAuthToken: input.readRetryAuthToken,
@@ -31,5 +32,6 @@ export function copyProviderRequestOptions(
     readCurrentBucket: input.readCurrentBucket,
     readFailoverReasons: input.readFailoverReasons,
     resetBucketSession: input.resetBucketSession,
+    beginBucketRequest: input.beginBucketRequest,
   };
 }

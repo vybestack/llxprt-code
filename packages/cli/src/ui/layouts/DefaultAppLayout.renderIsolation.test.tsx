@@ -88,7 +88,7 @@ async function mountLayout(borrowedBus?: InstanceType<typeof MessageBus>) {
       ? undefined
       : createHookControlDeps({ messageBus: borrowedBus }).control;
   if (hooks) consentHookCleanups.push(() => hooks.detach());
-  const terminal = createTerminalStore();
+  const terminal = createTerminalStore({ transcriptViewMode: 'all' });
   const turn = createTurnStore({
     history: [{ id: 1, type: 'user', text: 'committed transcript' }],
   });

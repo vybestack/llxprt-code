@@ -37,6 +37,21 @@ const lb = (profiles: readonly string[]): LoadBalancerProfileDocument => ({
 });
 
 describe('deriveMemberAuthBinding', () => {
+  it('keeps a member all-buckets selector instead of reading it as an empty list', () => {
+    const outcome = deriveMemberAuthBinding(
+      member({ auth: { type: 'oauth', bucketSelector: 'all' } }),
+    );
+    expect(outcome).toStrictEqual({
+      binding: {
+        kind: 'oauth',
+        provider: 'openai',
+        buckets: [],
+        bucketSelector: 'all',
+      },
+      warnings: [],
+    });
+  });
+
   it('prefers a member OAuth auth config', () => {
     const outcome = deriveMemberAuthBinding(
       member({ auth: { type: 'oauth', buckets: ['member-bucket'] } }),

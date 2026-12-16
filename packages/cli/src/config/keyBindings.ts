@@ -75,6 +75,7 @@ export enum Command {
   TOGGLE_TOOL_DESCRIPTIONS = 'toggleToolDescriptions', // LLXPRT-SPECIFIC
   TOGGLE_TODO_DIALOG = 'toggleTodoDialog', // LLXPRT-SPECIFIC
   TOGGLE_QUEUED_MESSAGES = 'toggleQueuedMessages', // LLXPRT-SPECIFIC
+  TOGGLE_TRANSCRIPT_VIEW = 'toggleTranscriptView', // LLXPRT-SPECIFIC
   SHOW_IDE_CONTEXT_DETAIL = 'showIDEContextDetail',
   TOGGLE_MARKDOWN = 'toggleMarkdown',
   TOGGLE_COPY_MODE = 'toggleCopyMode',
@@ -159,16 +160,17 @@ export const defaultKeyBindings: KeyBindingConfig = {
   [Command.KILL_LINE_RIGHT]: [{ key: 'k', ctrl: true }],
   [Command.KILL_LINE_LEFT]: [{ key: 'u', ctrl: true }],
   [Command.CLEAR_INPUT]: [{ key: 'c', ctrl: true, shift: false }],
-  // Added command (meta/alt/option) for mac compatibility
+  // Added command (meta/alt/option) for mac compatibility.
   [Command.DELETE_WORD_BACKWARD]: [
+    { key: 'w', ctrl: true },
     { key: 'backspace', ctrl: true },
     { key: 'backspace', command: true },
-    { key: 'w', ctrl: true },
   ],
   [Command.DELETE_WORD_FORWARD]: [
     { key: 'delete', ctrl: true },
     { key: 'delete', command: true },
   ],
+  // Ctrl+H is indistinguishable from Backspace on normal terminals.
   [Command.DELETE_CHAR_LEFT]: [{ key: 'backspace' }, { key: 'h', ctrl: true }],
   [Command.DELETE_CHAR_RIGHT]: [{ key: 'delete' }, { key: 'd', ctrl: true }],
   [Command.UNDO]: [{ key: 'z', ctrl: true, shift: false }],
@@ -261,8 +263,9 @@ export const defaultKeyBindings: KeyBindingConfig = {
   // App Controls
   [Command.SHOW_ERROR_DETAILS]: [{ key: 'o', ctrl: true }],
   [Command.TOGGLE_TOOL_DESCRIPTIONS]: [{ key: 't', ctrl: true }],
-  [Command.TOGGLE_TODO_DIALOG]: [{ key: 'q', ctrl: true }],
+  [Command.TOGGLE_TODO_DIALOG]: [{ key: 'f10' }],
   [Command.TOGGLE_QUEUED_MESSAGES]: [{ key: ']', ctrl: true }],
+  [Command.TOGGLE_TRANSCRIPT_VIEW]: [{ key: 'f6' }],
   [Command.SHOW_IDE_CONTEXT_DETAIL]: [{ key: 'g', ctrl: true }],
   [Command.TOGGLE_MARKDOWN]: [{ key: 'm', command: true }],
   [Command.TOGGLE_COPY_MODE]: [{ key: 's', ctrl: true }],
@@ -461,6 +464,7 @@ export const commandCategories: readonly CommandCategory[] = [
       Command.UNFOCUS_SHELL_INPUT,
       Command.CLEAR_SCREEN,
       Command.REFRESH_KEYPRESS,
+      Command.TOGGLE_TRANSCRIPT_VIEW,
     ],
   },
   {
@@ -554,6 +558,8 @@ export const commandDescriptions: Readonly<Record<Command, string>> = {
   [Command.TOGGLE_TODO_DIALOG]: 'Toggle the TODO dialog visibility.',
   [Command.TOGGLE_QUEUED_MESSAGES]:
     'Toggle the queued messages panel visibility.',
+  [Command.TOGGLE_TRANSCRIPT_VIEW]:
+    'Toggle between Model-only and All transcript views (alternate buffer).',
   [Command.SHOW_IDE_CONTEXT_DETAIL]: 'Show IDE context details.',
   [Command.TOGGLE_MARKDOWN]: 'Toggle Markdown rendering.',
   [Command.TOGGLE_COPY_MODE]: 'Toggle copy mode when in alternate buffer mode.',

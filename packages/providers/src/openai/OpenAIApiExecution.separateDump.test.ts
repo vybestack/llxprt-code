@@ -53,6 +53,7 @@ function createBaseOptions(
     dumpMode: 'on',
     baseURL: 'https://api.openai.com/v1',
     model: 'gpt-4o',
+    detectedFormat: 'openai',
     formattedTools: undefined,
     streamingEnabled: false,
     logger: { error: vi.fn(), debug: vi.fn() } as unknown as Parameters<
@@ -64,6 +65,48 @@ function createBaseOptions(
 }
 
 describe('OpenAI executeApiRequest separate request/response dump', () => {
+  it('does not rewrite Qwen-named tool errors when OpenAI format is selected', async () => {
+    const originalMessage = 'Tool is not present in the tools list';
+    const client = withRawPostAdapter({
+      chat: {
+        completions: {
+          create: vi.fn().mockRejectedValue(new Error(originalMessage)),
+        },
+      },
+    });
+    const options = createBaseOptions({
+      client,
+      model: 'Qwen3-32B',
+      detectedFormat: 'openai',
+      dumpMode: 'off',
+    });
+
+    await expect(executeApiRequest(options)).rejects.toThrow(originalMessage);
+  });
+
+  it('rewrites Qwen tool errors for auto-detected Qwen format off Cerebras', async () => {
+    const apiError = new Error(
+      '400 Tool is not present in the tools list: lookup_weather',
+    );
+    const client = withRawPostAdapter({
+      chat: {
+        completions: {
+          create: vi.fn().mockRejectedValue(apiError),
+        },
+      },
+    });
+    const options = createBaseOptions({
+      client,
+      model: 'qwen-3-coder-480b',
+      detectedFormat: 'qwen',
+      baseURL: 'https://api.openai.com/v1',
+      dumpMode: 'off',
+    });
+
+    await expect(executeApiRequest(options)).rejects.toThrow(
+      'Cerebras/Qwen API bug: Tool not found in list. We sent 0 tools. Known API issue.',
+    );
+  });
   let dumpSDKRequestContextSpy: ReturnType<typeof vi.spyOn>;
   let dumpSDKResponseContextSpy: ReturnType<typeof vi.spyOn>;
   let dumpSDKContextSpy: ReturnType<typeof vi.spyOn>;

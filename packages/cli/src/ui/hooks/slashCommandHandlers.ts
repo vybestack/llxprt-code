@@ -93,6 +93,7 @@ export async function processSlashCommand(
   oneTimeShellAllowlist?: Set<string>,
   overwriteConfirmed?: boolean,
   addToHistory: boolean = true,
+  onHistoryOutput?: CommandContext['ui']['onHistoryOutput'],
 ): Promise<SlashCommandProcessorResult | false> {
   if (!deps.commands || typeof rawQuery !== 'string') {
     return false;
@@ -109,21 +110,57 @@ export async function processSlashCommand(
   }
 
   const parsed = parseCommand(trimmed, deps.commands);
+  const invocationDeps = onHistoryOutput
+    ? withHistoryOutputNotice(deps, onHistoryOutput)
+    : deps;
   let hasError = false;
   try {
     return await executeParsedCommand(
-      deps,
+      invocationDeps,
       parsed,
       oneTimeShellAllowlist,
       overwriteConfirmed,
     );
   } catch (error) {
     hasError = true;
-    await handleCommandError(deps, parsed, error);
+    await handleCommandError(invocationDeps, parsed, error);
     return { type: 'handled' };
   } finally {
     finalizeCommand(deps, parsed, hasError);
   }
+}
+
+function withHistoryOutputNotice(
+  deps: SlashCommandHandlerDeps,
+  onHistoryOutput: NonNullable<CommandContext['ui']['onHistoryOutput']>,
+): SlashCommandHandlerDeps {
+  const notify = (type: HistoryItemWithoutId['type']): void => {
+    if (type !== MessageType.USER) onHistoryOutput(type);
+  };
+  const { commandContext } = deps;
+  return {
+    ...deps,
+    addItem: (item, timestamp) => {
+      deps.addItem(item, timestamp);
+      notify(item.type);
+    },
+    addMessage: (message) => {
+      deps.addMessage(message);
+      notify(message.type);
+    },
+    commandContext: {
+      ...commandContext,
+      ui: {
+        ...commandContext.ui,
+        addItem: (...args) => {
+          const id = commandContext.ui.addItem(...args);
+          notify(args[0].type);
+          return id;
+        },
+        onHistoryOutput: notify,
+      },
+    },
+  };
 }
 
 function addUserCommandToHistory(

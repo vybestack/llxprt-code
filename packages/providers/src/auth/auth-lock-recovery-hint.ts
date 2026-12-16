@@ -77,7 +77,10 @@ export async function buildLockRecoveryHint(
         `Inspect with: ${buildAuthCommand(providerName, 'lock status', bucket)}`,
       );
       parts.push(
-        `Force-remove with: ${buildAuthCommand(providerName, 'unlock', bucket, '--force --i-have-stopped-all-processes')}`,
+        `Force-remove with: ${buildAuthCommand(providerName, 'unlock', status.bucket, '--force')}`,
+      );
+      parts.push(
+        'Force interrupts lock ownership; it does not cancel a browser or restore quota',
       );
     } else {
       parts.push(

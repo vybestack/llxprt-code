@@ -24,6 +24,12 @@
  */
 export type BucketFailureReason =
   | 'quota-exhausted'
+  | 'payment'
+  | 'rate-limited'
+  | 'provider-failed'
+  | 'auth-rejected'
+  | 'lock-wait-failed'
+  | 'credential-failed'
   | 'expired-refresh-failed'
   | 'reauth-failed'
   | 'reauth-timeout'

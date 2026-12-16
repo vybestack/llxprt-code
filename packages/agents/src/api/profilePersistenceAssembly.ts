@@ -44,7 +44,7 @@ export function assembleProfilePersistence(
   >,
   manager: Pick<
     RuntimeProviderManager,
-    'getActiveProviderName' | 'getProviderByName'
+    'getActiveProviderName' | 'getProviderByName' | 'readRoutingRequests'
   >,
   captureParameters: () => Readonly<Record<string, unknown>>,
   profiles: ProfileDefinitionWrites,
@@ -157,7 +157,7 @@ function assembleProfilePersistenceReads(
   >,
   manager: Pick<
     RuntimeProviderManager,
-    'getActiveProviderName' | 'getProviderByName'
+    'getActiveProviderName' | 'getProviderByName' | 'readRoutingRequests'
   >,
   captureParameters: () => Readonly<Record<string, unknown>>,
 ): {
@@ -202,6 +202,7 @@ function assembleProfilePersistenceReads(
             )
           : {},
         ephemeralSettings: captureParameters(),
+        routingRequests: manager.readRoutingRequests?.() ?? [],
       };
     },
   };

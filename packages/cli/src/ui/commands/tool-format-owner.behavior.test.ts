@@ -4,6 +4,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { describe, expect, it } from 'bun:test';
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import type { Agent } from '@vybestack/llxprt-code-agents';
 import { useCommandOwners } from '../../__tests__/command-owner-fixture.js';
 import { createMockCommandContext } from '../../__tests__/mockCommandContext.js';
@@ -153,5 +158,68 @@ describe('registered tool-format command ownership', () => {
     expect(await right.generate('continue after peer disposal')).toContain(
       'reply',
     );
+  }, 30000);
+});
+
+describe('tool-format OpenAI loopback in an isolated Bun process', () => {
+  it('includes unique read_file contents in the native follow-up request', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'tool-format-loopback-'));
+    try {
+      const sentinel = `issue4153-${randomUUID()}`;
+      await writeFile(join(directory, 'loopback.txt'), sentinel);
+      const promptRoot = join(directory, 'prompts');
+      const fixture = resolve(
+        import.meta.dir,
+        'tool-format-loopback.fixtures.ts',
+      );
+      const repositoryRoot = resolve(import.meta.dir, '../../../../..');
+      const result = await new Promise<{
+        code: number | null;
+        output: string;
+        stderr: string;
+        timedOut: boolean;
+        spawnError: string | undefined;
+        signal: NodeJS.Signals | null;
+      }>((resolveResult) => {
+        const child = spawn(process.execPath, [fixture], {
+          cwd: repositoryRoot,
+          env: {
+            ...process.env,
+            ISSUE4153_WORKING_DIR: directory,
+            ISSUE4153_SENTINEL: sentinel,
+            LLXPRT_PROMPTS_DIR: promptRoot,
+          },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let output = '';
+        let stderr = '';
+        let timedOut = false;
+        let spawnError: string | undefined;
+        const timeout = setTimeout(() => {
+          timedOut = true;
+          child.kill('SIGKILL');
+        }, 20000);
+        child.stdout.setEncoding('utf8');
+        child.stderr.setEncoding('utf8');
+        child.stdout.on('data', (chunk: string) => (output += chunk));
+        child.stderr.on('data', (chunk: string) => (stderr += chunk));
+        child.once('error', (error) => {
+          spawnError = error.message;
+          child.kill('SIGKILL');
+        });
+        child.once('close', (code, signal) => {
+          clearTimeout(timeout);
+          resolveResult({ code, output, stderr, timedOut, spawnError, signal });
+        });
+      });
+      if (result.timedOut) throw new Error(`Child timed out: ${result.stderr}`);
+      if (result.spawnError)
+        throw new Error(`Child spawn failed: ${result.spawnError}`);
+      if (result.code !== 0)
+        throw new Error(`Child failed (${result.signal}): ${result.stderr}`);
+      expect(result.output).toContain('ISSUE4153_LOOPBACK_OK');
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   }, 30000);
 });

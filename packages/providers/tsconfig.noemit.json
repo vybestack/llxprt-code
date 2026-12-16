@@ -59,7 +59,6 @@
     "src/__tests__/LoadBalancingProvider.failover.retryable.test.ts",
     "src/__tests__/LoadBalancingProvider.failover.selection.test.ts",
     "src/__tests__/LoadBalancingProvider.failover.settings.test.ts",
-    "src/__tests__/LoadBalancingProvider.failover.stickyIndex.test.ts",
     "src/__tests__/LoadBalancingProvider.failover.streaming.test.ts",
     "src/__tests__/LoadBalancingProvider.getCurrentModel.test.ts",
     "src/__tests__/LoadBalancingProvider.interface.test.ts",

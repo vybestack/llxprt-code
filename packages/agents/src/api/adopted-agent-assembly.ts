@@ -530,12 +530,7 @@ async function activateAdoptedProviders(
   fakeResponses: string | undefined,
 ): Promise<void> {
   await selectedSettings.startTelemetry(config);
-  manager.setRetryOperationsFactory((providerName, profileId) =>
-    oauth.composeRetryOperations(
-      providerName,
-      profileId ? { profileId } : undefined,
-    ),
-  );
+  manager.bindOAuthRetryOperations(oauth);
   manager.setRuntimeContext(
     adoptionProviderContext(runtimeId),
     selectedSettings,

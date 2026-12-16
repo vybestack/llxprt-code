@@ -35,7 +35,8 @@ import {
   isNetworkTransientError,
 } from '@vybestack/llxprt-code-core/utils/retry.js';
 import { delay } from '@vybestack/llxprt-code-core/utils/delay.js';
-import { tryConsumeTransportAttempt } from '../transportAttemptBudget.js';
+import { requirePhysicalTransportAttempt } from '../retryTransportOwnership.js';
+import { hasTransportAttemptRemaining } from '../transportAttemptBudget.js';
 import { getDelayDuration, hasRetryAfterHeader } from '../retryDelayPolicy.js';
 import {
   shouldDumpSDKContext,
@@ -91,6 +92,7 @@ export interface StreamResponsesParams {
 }
 
 interface FetchStreamParams {
+  isCodex: boolean;
   responsesURL: string;
   headers: Record<string, string>;
   body: BoundedJsonBody;
@@ -283,15 +285,9 @@ async function* fetchStreamWithRetries(
 
   while (streamingAttempt < params.maxStreamingAttempts) {
     streamingAttempt += 1;
-    // AC2 (#3049): after the first attempt, consume a slot from the shared
-    // transport budget so internal retries are bounded by the same `retries`
-    // count as the orchestrator, not retries × retries. When no budget is
-    // attached (direct unit tests without an orchestrator),
-    // tryConsumeTransportAttempt returns true and today's
-    // maxStreamingAttempts-only behavior is unchanged.
     if (
       streamingAttempt > 1 &&
-      !tryConsumeTransportAttempt(params.normalizedOptions)
+      !hasTransportAttemptRemaining(params.normalizedOptions)
     ) {
       throw lastError;
     }
@@ -300,7 +296,7 @@ async function* fetchStreamWithRetries(
     try {
       const response = await fetchResponse(
         params,
-        params.normalizedOptions.invocation.fetch,
+        params.isCodex || streamingAttempt > 1,
       );
       yield* parseSuccessfulResponse(response, params, deps, yieldedForAttempt);
       return;
@@ -327,15 +323,13 @@ async function* fetchStreamWithRetries(
 
 async function fetchResponse(
   params: {
+    normalizedOptions: ResponsesRequest;
     responsesURL: string;
     headers: Record<string, string>;
     body: BoundedJsonBody;
     abortSignal?: AbortSignal;
   },
-  requestFetch: (
-    input: RequestInfo | URL,
-    init?: RequestInit,
-  ) => Promise<Response>,
+  debitSend: boolean,
 ): Promise<Response> {
   const requestBody = params.body.createStreamHandle();
   const requestInit: RequestInit & { duplex: 'half' } = {
@@ -346,7 +340,11 @@ async function fetchResponse(
     duplex: 'half',
   };
   try {
-    return await requestFetch(params.responsesURL, requestInit);
+    if (debitSend) requirePhysicalTransportAttempt(params.normalizedOptions);
+    return await params.normalizedOptions.invocation.fetch(
+      params.responsesURL,
+      requestInit,
+    );
   } catch (error) {
     try {
       await requestBody.dispose(error);

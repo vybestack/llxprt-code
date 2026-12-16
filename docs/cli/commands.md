@@ -129,7 +129,7 @@ Extensions are managed from the terminal with `llxprt extensions` (not slash com
 | `/about`        | Show version and system information   |
 | `/docs`         | Open documentation in the browser     |
 | `/bug [title]`  | File a bug report on GitHub           |
-| `/diagnostics`  | Run system diagnostics                |
+| `/diagnostics`  | Diagnostics and recent routing trace  |
 | `/privacy`      | View privacy and data collection info |
 
 ### Debug

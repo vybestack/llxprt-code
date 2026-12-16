@@ -35,16 +35,17 @@ export function resolveCurrentProfileName(
 }
 
 /**
- * Load OAuth buckets for a resolved profile name.
- * Returns [] for unknown or non-OAuth profiles; re-throws on load error
- * only when the profile was explicitly requested.
+ * Load the `auth` block of a resolved profile when the profile belongs to the
+ * requested provider. Returns undefined for an unknown profile, another
+ * provider's profile, or a profile without an auth block; re-throws on load
+ * error only when the profile was explicitly requested.
  */
-export async function loadProfileBuckets(
+async function loadMatchingProfileAuth(
   providerName: string,
   currentProfileName: string,
   requestedProfileName: string | null,
   profiles?: OAuthProfileReads,
-): Promise<string[]> {
+): Promise<object | undefined> {
   let profile: Profile;
   try {
     const reads = profiles ?? createOAuthProfileReads(undefined);
@@ -54,7 +55,7 @@ export async function loadProfileBuckets(
     if (requestedProfileName) {
       throw error;
     }
-    return [];
+    return undefined;
   }
 
   // Issue #1468: Verify the profile's provider matches the requested provider
@@ -67,11 +68,31 @@ export async function loadProfileBuckets(
     logger.debug(
       `Profile provider '${profileProvider}' does not match requested provider '${providerName}', returning empty buckets`,
     );
-    return [];
+    return undefined;
   }
 
   const auth = 'auth' in profile ? profile.auth : undefined;
-  if (!auth || typeof auth !== 'object') {
+  return auth && typeof auth === 'object' ? auth : undefined;
+}
+
+/**
+ * Load OAuth buckets for a resolved profile name.
+ * Returns [] for unknown or non-OAuth profiles; re-throws on load error
+ * only when the profile was explicitly requested.
+ */
+export async function loadProfileBuckets(
+  providerName: string,
+  currentProfileName: string,
+  requestedProfileName: string | null,
+  profiles?: OAuthProfileReads,
+): Promise<string[]> {
+  const auth = await loadMatchingProfileAuth(
+    providerName,
+    currentProfileName,
+    requestedProfileName,
+    profiles,
+  );
+  if (auth === undefined) {
     return [];
   }
   if (!('type' in auth) || auth.type !== 'oauth' || !('buckets' in auth)) {
@@ -84,6 +105,15 @@ export async function loadProfileBuckets(
   return [];
 }
 
+function resolveRequestedProfileName(
+  metadata: OAuthTokenRequestMetadata | undefined,
+): string | null {
+  return typeof metadata?.profileId === 'string' &&
+    metadata.profileId.trim() !== ''
+    ? metadata.profileId.trim()
+    : null;
+}
+
 /**
  * Resolve the profile name from metadata or runtime settings, then load
  * the OAuth buckets for that profile.  Returns [] when no profile is active.
@@ -94,10 +124,7 @@ export async function resolveProfileBuckets(
   metadata?: OAuthTokenRequestMetadata,
   profiles?: OAuthProfileReads,
 ): Promise<string[]> {
-  const requestedProfileName =
-    typeof metadata?.profileId === 'string' && metadata.profileId.trim() !== ''
-      ? metadata.profileId.trim()
-      : null;
+  const requestedProfileName = resolveRequestedProfileName(metadata);
 
   const currentProfileName = resolveCurrentProfileName(
     requestedProfileName,
@@ -113,6 +140,39 @@ export async function resolveProfileBuckets(
     requestedProfileName,
     profiles,
   );
+}
+
+/**
+ * Whether the resolved profile selects every stored slot of the requested
+ * provider (`auth: { type: 'oauth', bucketSelector: 'all' }`). A profile of
+ * another provider or without the selector answers undefined.
+ */
+export async function resolveProfileBucketSelector(
+  providerName: string,
+  getOwnerProfileName: () => string | null,
+  metadata?: OAuthTokenRequestMetadata,
+  profiles?: OAuthProfileReads,
+): Promise<'all' | undefined> {
+  const requestedProfileName = resolveRequestedProfileName(metadata);
+  const currentProfileName = resolveCurrentProfileName(
+    requestedProfileName,
+    getOwnerProfileName,
+  );
+  if (!currentProfileName) {
+    return undefined;
+  }
+  const auth = await loadMatchingProfileAuth(
+    providerName,
+    currentProfileName,
+    requestedProfileName,
+    profiles,
+  );
+  return auth !== undefined && isAllSelectorAuth(auth) ? 'all' : undefined;
+}
+
+function isAllSelectorAuth(auth: object): boolean {
+  if (!('type' in auth) || auth.type !== 'oauth') return false;
+  return 'bucketSelector' in auth && auth.bucketSelector === 'all';
 }
 
 /**
@@ -173,7 +233,10 @@ function hasNonEmptyOAuthBuckets(profile: object): boolean {
   if (authRecord.type !== 'oauth') {
     return false;
   }
-  return Array.isArray(authRecord.buckets) && authRecord.buckets.length > 0;
+  return (
+    authRecord.bucketSelector === 'all' ||
+    (Array.isArray(authRecord.buckets) && authRecord.buckets.length > 0)
+  );
 }
 
 export async function resolveCurrentProfileSessionBucket(

@@ -120,19 +120,12 @@ describe('authCommand unlock schema completion (Finding 8)', () => {
     expect(forceFlag).toBeDefined();
   });
 
-  it('nests --i-have-stopped-all-processes beneath --force', () => {
-    const flags = nodesOrEmpty(getUnlockBucketNode().next);
-    const standaloneAck = flags.find((flag) =>
-      isLiteralNodeWithValue(flag, '--i-have-stopped-all-processes'),
+  it('does not recommend the deprecated acknowledgment in completion', async () => {
+    expect(await getCompletions('codex unlock default --')).toContain(
+      '--force',
     );
-    const forceFlag = flags.find((flag) =>
-      isLiteralNodeWithValue(flag, '--force'),
-    );
-    const nestedAck = forceFlag?.next?.find((flag) =>
-      isLiteralNodeWithValue(flag, '--i-have-stopped-all-processes'),
-    );
-
-    expect(standaloneAck).toBeUndefined();
-    expect(nestedAck).toBeDefined();
+    expect(
+      await getCompletions('codex unlock default --force --'),
+    ).not.toContain('--i-have-stopped-all-processes');
   });
 });

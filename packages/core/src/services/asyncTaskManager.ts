@@ -11,7 +11,9 @@
  */
 
 import { EventEmitter } from 'node:events';
+import { describeTimeoutTermination } from '@vybestack/llxprt-code-tools/utils/timeoutResolution.js';
 import type { OutputObject } from '../core/subagentTypes.js';
+import { DebugLogger } from '../debug/DebugLogger.js';
 
 export type AsyncTaskStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 
@@ -28,11 +30,41 @@ export interface AsyncTaskInfo {
   abortController?: AbortController;
 }
 
+/** Shipped fallback bound for registrations that never resolved a timeout, so
+ *  a legacy caller's task still reaches a terminal state (#4151). Mirrors
+ *  `DEFAULT_TASK_TIMEOUT_SECONDS` in the agents `task` tool. */
+const FALLBACK_TASK_TIMEOUT_SECONDS = 900;
+
+/** Setting names quoted in the legible stale-task failure message so the
+ *  parent agent knows which parameters bound the run (#4151). */
+const TASK_TIMEOUT_DEFAULT_SETTING = 'task-default-timeout-seconds';
+const TASK_TIMEOUT_MAX_SETTING = 'task-max-timeout-seconds';
+
+/**
+ * Extra margin added on top of the resolved timeout before a stale running task
+ * is failed by the watchdog. The launch path aborts at the timeout and the
+ * background executor normally records the terminal state within milliseconds,
+ * so a full minute of slack only catches genuinely orphaned tasks (a lost
+ * terminal transition, a process-level failure) without racing a slow but live
+ * one.
+ */
+const STALE_TASK_GRACE_MS = 60_000;
+
 export interface RegisterTaskInput {
   id: string;
   subagentName: string;
   goalPrompt: string;
   abortController: AbortController;
+  /** The effective timeout (seconds) the launch path resolved for this task,
+   *  including any explicit `timeout_seconds` request. The stale-running
+   *  watchdog bounds the task by this value so the registered deadline and the
+   *  launch timeout can never drift. An explicitly unbounded launch resolves
+   *  to `undefined` here and must be carried through as `undefined`: the
+   *  watchdog arms nothing and the task can run as long as it needs. Omitting
+   *  the field entirely (legacy callers that never resolved a timeout) falls
+   *  back to the shipped default/ceiling bound so such tasks still reach a
+   *  terminal state. */
+  timeoutSeconds?: number;
 }
 
 /**
@@ -49,11 +81,56 @@ export class AsyncTaskManager {
   private readonly emitter: EventEmitter;
   private maxAsyncTasks: number;
   private pendingReservations: Map<string, PendingReservation> = new Map();
+  /** Per-task watchdog timers, keyed by task id. A running task whose terminal
+   *  transition never arrives is failed here so it can never stay `running`
+   *  forever (Class 2, #4151). */
+  private readonly watchdogs: Map<string, ReturnType<typeof setTimeout>> =
+    new Map();
+  private readonly staleLogger = new DebugLogger('llxprt:async-task');
 
   constructor(maxAsyncTasks: number = 5) {
     this.maxAsyncTasks = maxAsyncTasks;
     this.emitter = new EventEmitter();
     this.emitter.setMaxListeners(50);
+  }
+
+  /**
+   * Arm the stale-running watchdog for a task. The bound is the launch path's
+   * resolved timeout for this task, captured at registration so a later
+   * settings change cannot make the callback throw or silently no-op mid-run.
+   * An explicitly unbounded launch registers `timeoutSeconds: undefined` and
+   * arms nothing: the task may run as long as it needs and its eventual result
+   * must never be discarded by the manager. A registration that omits the
+   * field entirely (legacy callers that never resolved a timeout) still gets
+   * the shipped default bound, so even those tasks reach a terminal state.
+   */
+  private armWatchdog(id: string, input: RegisterTaskInput): void {
+    if (!('timeoutSeconds' in input)) {
+      this.armFallbackWatchdog(id, FALLBACK_TASK_TIMEOUT_SECONDS);
+      return;
+    }
+    if (input.timeoutSeconds === undefined) return;
+    this.armFallbackWatchdog(id, input.timeoutSeconds);
+  }
+
+  private armFallbackWatchdog(id: string, seconds: number): void {
+    const timer = setTimeout(
+      () => {
+        this.watchdogs.delete(id);
+        this.failStaleTask(id, seconds);
+      },
+      seconds * 1000 + STALE_TASK_GRACE_MS,
+    );
+    timer.unref();
+    this.watchdogs.set(id, timer);
+  }
+
+  private clearWatchdog(id: string): void {
+    const timer = this.watchdogs.get(id);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.watchdogs.delete(id);
+    }
   }
 
   /**
@@ -169,6 +246,10 @@ export class AsyncTaskManager {
     // Line 094: Store task
     this.tasks.set(input.id, task);
 
+    // Arm the stale-running watchdog so a task whose terminal transition never
+    // arrives is still failed eventually (Class 2, #4151). An explicitly
+    // unbounded launch (`timeoutSeconds: undefined`) arms nothing.
+    this.armWatchdog(input.id, input);
     // Line 096: Return task (note: design says no event for launch)
     return task;
   }
@@ -179,6 +260,9 @@ export class AsyncTaskManager {
   completeTask(id: string, output: OutputObject): boolean {
     // Lines 104-109: Get task and validate exists
     const task = this.tasks.get(id);
+    // A terminal transition ends the watchdog's watch, whether or not this
+    // call is the one that flips the status.
+    this.clearWatchdog(id);
     if (task === undefined) {
       return false;
     }
@@ -209,6 +293,9 @@ export class AsyncTaskManager {
   failTask(id: string, error: string): boolean {
     // Lines 136-140: Get task and validate exists
     const task = this.tasks.get(id);
+    // A terminal transition ends the watchdog's watch, whether or not this
+    // call is the one that flips the status.
+    this.clearWatchdog(id);
     if (task === undefined) {
       return false;
     }
@@ -239,6 +326,9 @@ export class AsyncTaskManager {
   cancelTask(id: string): boolean {
     // Lines 162-166: Get task and validate exists
     const task = this.tasks.get(id);
+    // A terminal transition ends the watchdog's watch, whether or not this
+    // call is the one that flips the status.
+    this.clearWatchdog(id);
     if (task === undefined) {
       return false;
     }
@@ -265,6 +355,33 @@ export class AsyncTaskManager {
 
     // Line 184: Return success
     return true;
+  }
+
+  /**
+   * Fail a still-running task whose terminal transition never arrived. The
+   * watchdog reaches this only for a task that is genuinely `running`, so a
+   * normal complete/fail/cancel can never be overwritten (those clear the
+   * watchdog first). A task that ends here without a manager-emitted transition
+   * is logged, because that silent end is exactly the missing-notification
+   * failure mode (#4151 Class 2).
+   */
+  private failStaleTask(id: string, seconds: number): void {
+    const task = this.tasks.get(id);
+    if (task === undefined || task.status !== 'running') {
+      return;
+    }
+    this.staleLogger.warn(
+      () =>
+        `Async task '${id}' stayed running past its timeout with no terminal ` +
+        `transition; failing it so the parent is notified (#4151).`,
+    );
+    this.failTask(
+      id,
+      describeTimeoutTermination(seconds, {
+        defaultSetting: TASK_TIMEOUT_DEFAULT_SETTING,
+        maxSetting: TASK_TIMEOUT_MAX_SETTING,
+      }),
+    );
   }
 
   /**
@@ -323,13 +440,16 @@ export class AsyncTaskManager {
   }
 
   /**
+   * Every terminal transition (completed, failed, or cancelled) that has not
+   * yet been acknowledged by a delivered notice. Cancelled tasks are included
+   * so a cancellation can never end silently: the model promised to be told
+   * when an async task ends, and a cancelled task with no notice is exactly
+   * the missing-completion-notification bug.
    * @pseudocode lines 223-228
    */
   getPendingNotifications(): AsyncTaskInfo[] {
     return Array.from(this.tasks.values()).filter(
-      (t) =>
-        (t.status === 'completed' || t.status === 'failed') &&
-        t.notifiedAt === undefined,
+      (t) => t.status !== 'running' && t.notifiedAt === undefined,
     );
   }
 
@@ -360,7 +480,10 @@ export class AsyncTaskManager {
     let remaining = terminalTasks.length;
     for (const task of terminalTasks) {
       if (remaining <= historyLimit) break;
-      if (task.status === 'cancelled' || task.notifiedAt !== undefined) {
+      // Only acknowledged rows are evictable. An unnotified terminal row is
+      // an unread completion notice — including a cancellation — and deleting
+      // it would silently swallow the notification the parent never received.
+      if (task.notifiedAt !== undefined) {
         this.tasks.delete(task.id);
         remaining--;
       }

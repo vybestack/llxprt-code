@@ -40,6 +40,9 @@ export function deriveMemberAuthBinding(
         kind: 'oauth',
         provider: member.provider,
         buckets: member.auth.buckets ?? [],
+        ...('bucketSelector' in member.auth
+          ? { bucketSelector: 'all' as const }
+          : {}),
       },
       warnings: [],
     };

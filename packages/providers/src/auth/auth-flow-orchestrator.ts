@@ -17,6 +17,7 @@
 
 import { randomUUID } from 'node:crypto';
 import {
+  type AuthLockLease,
   type OAuthTokenRequestMetadata,
   type OAuthTokenWithExtras,
   type OAuthUIBridge,
@@ -37,6 +38,7 @@ import type {
 import type { MultiBucketAuthResult } from './MultiBucketAuthenticator.js';
 import { abortableDelay } from './abortable-delay.js';
 import { buildLockRecoveryHint } from './auth-lock-recovery-hint.js';
+import { AuthLockUnavailableError } from '../errors.js';
 import type { ProviderRegistry } from './provider-registry.js';
 
 const logger = new DebugLogger('llxprt:oauth:auth-flow');
@@ -62,8 +64,6 @@ function ensureOAuthEnabled(
 /** Maximum time to wait for an auth lock before timing out and surfacing
  * a recovery hint to the user. Matches the interactive login window. */
 const AUTH_LOCK_WAIT_MS = 60_000;
-
-type AuthLockWaitOutcome = 'acquired' | 'token-found' | 'timed-out';
 
 /** The manager-owned bridge operations a flight reports its outcome through. */
 export type AuthFlowUI = Pick<
@@ -116,7 +116,7 @@ export class AuthFlowOrchestrator implements AuthenticatorInterface {
 
   // Same-process single-flight: concurrent authenticate() calls for the
   // same provider+bucket join the in-flight promise instead of failing
-  // on the heldTokens lock check and timing out.
+  // on the file lock and timing out.
   private readonly authInFlight: Map<string, AuthFlight> = new Map();
 
   // Every started flight until its settlement handling is done, including
@@ -202,7 +202,7 @@ export class AuthFlowOrchestrator implements AuthenticatorInterface {
 
     // Same-process single-flight: if an auth flow is already in-flight
     // for this provider+bucket, join it. This prevents the second caller
-    // from failing the heldTokens lock check and timing out while the
+    // from waiting on the file lock while the
     // first caller is performing the actual OAuth flow.
     const flightKey = `${providerName}:${bucket ?? 'default'}`;
     const existing = this.authInFlight.get(flightKey);
@@ -409,11 +409,9 @@ export class AuthFlowOrchestrator implements AuthenticatorInterface {
       AUTH_LOCK_WAIT_MS,
     );
 
-    if (lockOutcome !== 'acquired') {
+    if (lockOutcome === false) {
       throwIfAborted(signal);
-      if (lockOutcome === 'timed-out') {
-        await this.handleAuthLockTimeout(providerName, bucket);
-      }
+      await this.handleAuthLockTimeout(providerName, bucket, signal);
       return;
     }
 
@@ -422,25 +420,21 @@ export class AuthFlowOrchestrator implements AuthenticatorInterface {
       // must not proceed into credential work even if the lock was acquired,
       // and the lock it did get is released by the `finally` below.
       throwIfAborted(signal);
-      const earlyReturn = await this.checkDiskTokenUnderLock(
-        providerName,
-        bucket,
-      );
-      if (earlyReturn) {
+      const diskToken = await this.tokenStore.getToken(providerName, bucket);
+      if (this.isUsableToken(diskToken)) {
+        await this.activateUnderLease(lockOutcome, providerName, signal);
         return;
       }
       throwIfAborted(signal);
 
-      const diskToken = await this.tokenStore.getToken(providerName, bucket);
       const refreshed = await this.attemptRefreshBeforeBrowser(
         providerName,
         bucket,
         diskToken ?? undefined,
         signal,
+        lockOutcome,
       );
-      if (refreshed) {
-        return;
-      }
+      if (refreshed) return;
 
       await this.doInitiateAuth(
         providerName,
@@ -448,6 +442,7 @@ export class AuthFlowOrchestrator implements AuthenticatorInterface {
         provider,
         signal,
         attemptId,
+        lockOutcome,
       );
     } catch (error) {
       logger.debug(
@@ -461,18 +456,9 @@ export class AuthFlowOrchestrator implements AuthenticatorInterface {
         `Authentication failed for provider ${providerName}: ${String(error)}`,
       );
     } finally {
-      await this.releaseAuthLock(providerName, bucket);
+      await this.retainReleaseFailure(lockOutcome.release);
       logger.debug(() => `[FLOW] Released auth lock for ${providerName}`);
     }
-  }
-
-  private async releaseAuthLock(
-    providerName: string,
-    bucket: string | undefined,
-  ): Promise<void> {
-    await this.retainReleaseFailure(() =>
-      this.tokenStore.releaseAuthLock(providerName, bucket),
-    );
   }
 
   private async retainReleaseFailure(
@@ -490,53 +476,62 @@ export class AuthFlowOrchestrator implements AuthenticatorInterface {
     providerName: string,
     bucket: string | undefined,
     waitMs: number,
-  ): Promise<AuthLockWaitOutcome> {
-    let waitOutcome: AuthLockWaitOutcome = 'timed-out';
+  ): Promise<AuthLockLease | false> {
     const acquired = await this.tokenStore.acquireAuthLock(providerName, {
       waitMs,
       bucket,
-      onWait: async () => {
-        if (await this.findAndActivateValidDiskToken(providerName, bucket)) {
-          waitOutcome = 'token-found';
-          return true;
-        }
-        return false;
-      },
+      onWait: async () =>
+        this.isUsableToken(
+          await this.tokenStore.getToken(providerName, bucket),
+        ),
     });
-    return acquired ? 'acquired' : waitOutcome;
+    if (typeof acquired === 'object') return acquired;
+    if (acquired) {
+      const store = this.tokenStore;
+      if (
+        store.forceRecoverAuthLock !== undefined ||
+        store.releaseAuthLock === undefined
+      ) {
+        throw new Error(
+          'Invalid auth lock store: expected an acquisition lease',
+        );
+      }
+      const release = store.releaseAuthLock.bind(store);
+      return {
+        release: () => release(providerName, bucket),
+        runWhileOwned: (operation) => operation(),
+      };
+    }
+    return false;
+  }
+
+  private isUsableToken(token: OAuthToken | null): boolean {
+    return token !== null && token.expiry > Math.floor(Date.now() / 1000) + 30;
+  }
+
+  private activateUnderLease(
+    lease: AuthLockLease,
+    providerName: string,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    return lease.runWhileOwned(async () => {
+      throwIfAborted(signal);
+      ensureOAuthEnabled(this.providerRegistry, providerName);
+    });
   }
 
   private async findAndActivateValidDiskToken(
     providerName: string,
     bucket: string | undefined,
+    signal: AbortSignal | undefined,
   ): Promise<boolean> {
     const token = await this.tokenStore.getToken(providerName, bucket);
-    if (token === null || token.expiry <= Math.floor(Date.now() / 1000) + 30) {
+    throwIfAborted(signal);
+    if (!this.isUsableToken(token)) {
       return false;
     }
     ensureOAuthEnabled(this.providerRegistry, providerName);
     return true;
-  }
-
-  /**
-   * Check if a valid disk token already exists under the auth lock.
-   * Returns true if auth can be skipped.
-   */
-  private async checkDiskTokenUnderLock(
-    providerName: string,
-    bucket: string | undefined,
-  ): Promise<boolean> {
-    const found = await this.findAndActivateValidDiskToken(
-      providerName,
-      bucket,
-    );
-    if (found) {
-      logger.debug(
-        () =>
-          `[FLOW] Found valid token on disk after acquiring lock for ${providerName}, skipping auth`,
-      );
-    }
-    return found;
   }
 
   /**
@@ -550,9 +545,9 @@ export class AuthFlowOrchestrator implements AuthenticatorInterface {
     provider: OAuthProvider,
     signal: AbortSignal | undefined,
     attemptId: string,
+    lease: AuthLockLease,
   ): Promise<void> {
-    const priorToken = await this.tokenStore.getToken(providerName, bucket);
-
+    throwIfAborted(signal);
     // Inform the provider of the current bucket so it can look up the
     // correct browser profile association before launching the browser.
     provider.setAuthContext?.({ bucket, attemptId });
@@ -565,29 +560,38 @@ export class AuthFlowOrchestrator implements AuthenticatorInterface {
       throw new Error('Authentication completed but no token was returned');
     }
 
-    throwIfAborted(signal);
-    await this.tokenStore.saveToken(providerName, token, bucket);
-    if (signal?.aborted === true) {
-      // Cancellation raced the commit: restore the prior credentials so a
-      // cancelled outcome never leaves replacement credentials visible. The
-      // cancellation reason is the terminal outcome and must survive even if
-      // the rollback write itself fails; the rollback failure is logged.
-      try {
-        if (priorToken === null) {
-          await this.tokenStore.removeToken(providerName, bucket);
-        } else {
-          await this.tokenStore.saveToken(providerName, priorToken, bucket);
-        }
-      } catch (rollbackError) {
-        logger.debug(
-          () =>
-            `[FLOW] Rollback of ${providerName}/${bucket ?? 'default'} credentials after cancellation failed: ${rollbackError instanceof Error ? rollbackError.message : rollbackError}`,
-        );
-      }
-      throw signal.reason;
-    }
+    await this.commitAuthToken(lease, providerName, bucket, token, signal);
+  }
 
-    ensureOAuthEnabled(this.providerRegistry, providerName);
+  private async commitAuthToken(
+    lease: AuthLockLease,
+    providerName: string,
+    bucket: string | undefined,
+    token: OAuthToken,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    await lease.runWhileOwned(async () => {
+      throwIfAborted(signal);
+      const priorToken = await this.tokenStore.getToken(providerName, bucket);
+      throwIfAborted(signal);
+      await this.tokenStore.saveToken(providerName, token, bucket);
+      if (signal?.aborted === true) {
+        try {
+          if (priorToken === null) {
+            await this.tokenStore.removeToken(providerName, bucket);
+          } else {
+            await this.tokenStore.saveToken(providerName, priorToken, bucket);
+          }
+        } catch (rollbackError) {
+          logger.debug(
+            () =>
+              `[FLOW] Failed to roll back cancelled auth for ${providerName}/${bucket ?? 'default'}: ${rollbackError instanceof Error ? rollbackError.message : rollbackError}`,
+          );
+        }
+        throw signal.reason;
+      }
+      ensureOAuthEnabled(this.providerRegistry, providerName);
+    });
   }
 
   /**
@@ -597,8 +601,11 @@ export class AuthFlowOrchestrator implements AuthenticatorInterface {
   private async handleAuthLockTimeout(
     providerName: string,
     bucket: string | undefined,
+    signal: AbortSignal | undefined,
   ): Promise<void> {
-    if (await this.findAndActivateValidDiskToken(providerName, bucket)) {
+    if (
+      await this.findAndActivateValidDiskToken(providerName, bucket, signal)
+    ) {
       logger.debug(
         () =>
           `[FLOW] Lock timeout but found valid token on disk for ${providerName}, using it`,
@@ -611,7 +618,7 @@ export class AuthFlowOrchestrator implements AuthenticatorInterface {
       providerName,
       bucket,
     );
-    throw new Error(recoveryHint);
+    throw new AuthLockUnavailableError(recoveryHint);
   }
 
   /**
@@ -626,143 +633,59 @@ export class AuthFlowOrchestrator implements AuthenticatorInterface {
     bucket: string | undefined,
     diskToken: OAuthToken | undefined,
     signal: AbortSignal | undefined,
+    lease: AuthLockLease,
   ): Promise<boolean> {
-    if (
-      !diskToken ||
-      typeof diskToken.refresh_token !== 'string' ||
-      diskToken.refresh_token === ''
-    ) {
-      return false;
-    }
-
+    if (!diskToken?.refresh_token) return false;
     const provider = this.providerRegistry.getProvider(providerName);
-    if (!provider) {
-      return false;
-    }
+    if (!provider) return false;
 
     const refreshLockAcquired = await this.tokenStore.acquireRefreshLock(
       providerName,
       { waitMs: 10000, bucket },
     );
-    throwIfAborted(signal);
-
     if (!refreshLockAcquired) {
-      return this.handleRefreshLockTimeout(providerName, bucket, diskToken);
+      const latest = await this.tokenStore.getToken(providerName, bucket);
+      throwIfAborted(signal);
+      if (!this.isUsableToken(latest)) return false;
+      await this.activateUnderLease(lease, providerName, signal);
+      return true;
     }
-
     try {
-      return await this.executeRefreshUnderLock(
+      throwIfAborted(signal);
+      const latest = await this.tokenStore.getToken(providerName, bucket);
+      if (this.isUsableToken(latest)) {
+        await this.activateUnderLease(lease, providerName, signal);
+        return true;
+      }
+      if (!latest?.refresh_token) return false;
+      throwIfAborted(signal);
+      let refreshedToken: OAuthToken | null;
+      try {
+        refreshedToken = await provider.refreshToken(latest);
+      } catch (error) {
+        throwIfAborted(signal);
+        logger.debug(
+          () =>
+            `[FLOW] Token refresh failed for ${providerName}, falling through to browser auth: ${error instanceof Error ? error.message : error}`,
+        );
+        return false;
+      }
+      throwIfAborted(signal);
+      if (!refreshedToken) return false;
+      await this.commitAuthToken(
+        lease,
         providerName,
         bucket,
-        diskToken,
-        provider,
+        mergeRefreshedToken(
+          latest as OAuthTokenWithExtras,
+          refreshedToken as OAuthTokenWithExtras,
+        ),
         signal,
       );
+      return true;
     } finally {
       await this.retainReleaseFailure(() =>
         this.tokenStore.releaseRefreshLock(providerName, bucket),
-      );
-    }
-  }
-
-  /**
-   * Handle the case where the refresh lock timed out.
-   * Another process is likely refreshing; check if the token is now valid.
-   */
-  private async handleRefreshLockTimeout(
-    providerName: string,
-    bucket: string | undefined,
-    diskToken: OAuthToken,
-  ): Promise<boolean> {
-    const postLockToken =
-      (await this.tokenStore.getToken(providerName, bucket)) ?? diskToken;
-    const nowPostLock = Math.floor(Date.now() / 1000);
-    if (postLockToken.expiry > nowPostLock + 30) {
-      ensureOAuthEnabled(this.providerRegistry, providerName);
-      logger.debug(
-        () =>
-          `[FLOW] Another process refreshed token for ${providerName}/${bucket ?? 'default'} (detected after lock timeout), skipping browser auth`,
-      );
-      return true;
-    }
-    return false;
-  }
-
-  /**
-   * Execute a token refresh under the refresh lock.
-   * Re-reads from disk first (TOCTOU guard), then calls provider.refreshToken.
-   */
-  private async executeRefreshUnderLock(
-    providerName: string,
-    bucket: string | undefined,
-    diskToken: OAuthToken,
-    provider: OAuthProvider,
-    signal: AbortSignal | undefined,
-  ): Promise<boolean> {
-    try {
-      throwIfAborted(signal);
-      const latestToken =
-        (await this.tokenStore.getToken(providerName, bucket)) ?? diskToken;
-      const nowCheck = Math.floor(Date.now() / 1000);
-      if (latestToken.expiry > nowCheck + 30) {
-        ensureOAuthEnabled(this.providerRegistry, providerName);
-        logger.debug(
-          () =>
-            `[FLOW] Another process refreshed token for ${providerName}/${bucket ?? 'default'}, skipping browser auth`,
-        );
-        return true;
-      }
-
-      const refreshedToken = await provider.refreshToken(latestToken);
-      if (refreshedToken) {
-        // Cancellation/commit boundary: an aborted caller must not commit
-        // replacement credentials. Check before the save and restore the
-        // prior token if the abort lands during the save window.
-        throwIfAborted(signal);
-        const mergedToken = mergeRefreshedToken(
-          latestToken as OAuthTokenWithExtras,
-          refreshedToken as OAuthTokenWithExtras,
-        );
-        await this.tokenStore.saveToken(providerName, mergedToken, bucket);
-        if (signal?.aborted === true) {
-          await this.rollbackTokenAfterAbort(providerName, bucket, latestToken);
-          throw signal.reason;
-        }
-        ensureOAuthEnabled(this.providerRegistry, providerName);
-        logger.debug(
-          () =>
-            `[FLOW] Refreshed expired token for ${providerName}/${bucket ?? 'default'}, skipping browser auth`,
-        );
-        return true;
-      }
-    } catch (refreshError) {
-      if (signal?.aborted === true) {
-        // Cancellation must not be swallowed by the refresh fall-through.
-        throw signal.reason;
-      }
-      logger.debug(
-        () =>
-          `[FLOW] Token refresh failed for ${providerName}/${bucket ?? 'default'}, falling through to browser auth: ${refreshError instanceof Error ? refreshError.message : refreshError}`,
-      );
-    }
-    return false;
-  }
-
-  /**
-   * Restore the prior token after an abort landed during the save window.
-   * Best-effort: a restore failure is logged, never surfaced over the abort.
-   */
-  private async rollbackTokenAfterAbort(
-    providerName: string,
-    bucket: string | undefined,
-    latestToken: OAuthToken,
-  ): Promise<void> {
-    try {
-      await this.tokenStore.saveToken(providerName, latestToken, bucket);
-    } catch (restoreError) {
-      logger.debug(
-        () =>
-          `[FLOW] Failed to restore prior token for ${providerName}/${bucket ?? 'default'} after abort: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
       );
     }
   }

@@ -12,6 +12,12 @@ import {
 import { createStore, type Store } from '../createStore.js';
 
 /**
+ * View mode for the transcript region: 'model' shows only AI responses,
+ * 'all' shows every history item (current behavior).
+ */
+export type TranscriptViewMode = 'model' | 'all';
+
+/**
  * Terminal dimensions, focus, capabilities, and pure display preferences for
  * the interactive UI. Every field is a primitive, so narrow selectors keep a
  * resize storm from re-rendering subscribers that do not read the changed
@@ -47,6 +53,9 @@ export interface TerminalState {
   isTodoPanelCollapsed: boolean;
   isQueuedMessagesPanelCollapsed: boolean;
   showDebugProfiler: boolean;
+  /** Transcript view mode: 'model' (AI-only) or 'all' (everything). */
+  transcriptViewMode: TranscriptViewMode;
+  commandOutputHidden: boolean;
 
   /**
    * Composer/input plane: mode flags and readouts owned by the input surface.
@@ -94,6 +103,9 @@ export interface TerminalCommands {
   setIsQueuedMessagesPanelCollapsed: (collapsed: boolean) => void;
   toggleDebugProfiler: () => void;
   setTerminalBackgroundColor: (color: string | undefined) => void;
+  setTranscriptViewMode: (mode: TranscriptViewMode) => void;
+  toggleTranscriptViewMode: () => void;
+  setCommandOutputHidden: (hidden: boolean) => void;
   setShellModeActive: (active: boolean) => void;
   setShowEscapePrompt: (show: boolean) => void;
   setQueueErrorMessage: (message: string | null) => void;
@@ -140,6 +152,8 @@ function initialTerminalState(): TerminalState {
     isTodoPanelCollapsed: false,
     isQueuedMessagesPanelCollapsed: false,
     showDebugProfiler: false,
+    transcriptViewMode: 'model',
+    commandOutputHidden: false,
     terminalBackgroundColor: undefined,
     shellModeActive: false,
     showEscapePrompt: false,
@@ -179,10 +193,13 @@ type TerminalDisplayCommands = Pick<
   | 'setIsQueuedMessagesPanelCollapsed'
   | 'toggleDebugProfiler'
   | 'setTerminalBackgroundColor'
+  | 'setTranscriptViewMode'
+  | 'toggleTranscriptViewMode'
 >;
 
 type TerminalInputCommands = Pick<
   TerminalCommands,
+  | 'setCommandOutputHidden'
   | 'setShellModeActive'
   | 'setShowEscapePrompt'
   | 'setQueueErrorMessage'
@@ -265,7 +282,12 @@ function createTerminalDisplayCommands(
   store: Store<TerminalState>,
 ): TerminalDisplayCommands {
   const setCapabilities = (capabilities: TerminalCapabilities): void => {
-    store.setState((prev) => ({ ...prev, ...capabilities }));
+    store.setState((prev) => ({
+      ...prev,
+      ...capabilities,
+      commandOutputHidden:
+        capabilities.useAlternateBuffer && prev.commandOutputHidden,
+    }));
   };
 
   const setCopyModeEnabled = (enabled: boolean): void => {
@@ -314,6 +336,20 @@ function createTerminalDisplayCommands(
     );
   };
 
+  const setTranscriptViewMode = (mode: TranscriptViewMode): void => {
+    store.setState((prev) =>
+      prev.transcriptViewMode === mode
+        ? prev
+        : { ...prev, transcriptViewMode: mode, commandOutputHidden: false },
+    );
+  };
+
+  const toggleTranscriptViewMode = (): void => {
+    setTranscriptViewMode(
+      store.getState().transcriptViewMode === 'model' ? 'all' : 'model',
+    );
+  };
+
   return {
     setCapabilities,
     setCopyModeEnabled,
@@ -325,6 +361,8 @@ function createTerminalDisplayCommands(
     setIsQueuedMessagesPanelCollapsed,
     toggleDebugProfiler,
     setTerminalBackgroundColor,
+    setTranscriptViewMode,
+    toggleTranscriptViewMode,
   };
 }
 
@@ -350,7 +388,19 @@ function createTerminalInputCommands(
     );
   };
 
+  const setCommandOutputHidden = (hidden: boolean): void => {
+    const state = store.getState();
+    const next =
+      hidden &&
+      state.useAlternateBuffer &&
+      state.transcriptViewMode === 'model';
+    if (state.commandOutputHidden !== next) {
+      store.setState({ ...state, commandOutputHidden: next });
+    }
+  };
+
   return {
+    setCommandOutputHidden,
     setShellModeActive,
     setShowEscapePrompt,
     setQueueErrorMessage,

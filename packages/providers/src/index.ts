@@ -92,6 +92,8 @@ export {
   MissingProviderRuntimeError,
   LoadBalancerFailoverError,
   AllBucketsExhaustedError,
+  OAuthSlotPoolError,
+  AuthLockUnavailableError,
   isAuthBucketFailureReason,
   type BucketFailureReason,
 } from './errors.js';

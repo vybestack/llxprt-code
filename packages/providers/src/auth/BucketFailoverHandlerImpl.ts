@@ -70,6 +70,12 @@ export class BucketFailoverHandlerImpl implements BucketFailoverHandler {
   private lastFailoverReasons: Record<string, BucketFailureReason> = {};
 
   private readonly configuredAuthRetryTimeoutMs: number;
+  /**
+   * A request-local handler walks its own cursor and never reads or writes the
+   * shared session bucket, so concurrent requests on one scope cannot move
+   * each other's slot. Slot bindings come from the request, not from here.
+   */
+  private readonly requestLocal: boolean;
 
   static readonly DEFAULT_AUTH_RETRY_TIMEOUT_MS = 30000;
 
@@ -78,7 +84,7 @@ export class BucketFailoverHandlerImpl implements BucketFailoverHandler {
     provider: string,
     oauthManager: BucketFailoverOAuthManagerLike,
     metadata?: OAuthTokenRequestMetadata,
-    options?: { authRetryTimeoutMs?: number },
+    options?: { authRetryTimeoutMs?: number; requestLocalStart?: string },
   ) {
     this.buckets = buckets;
     this.currentBucketIndex = 0;
@@ -89,10 +95,26 @@ export class BucketFailoverHandlerImpl implements BucketFailoverHandler {
     this.configuredAuthRetryTimeoutMs =
       options?.authRetryTimeoutMs ??
       BucketFailoverHandlerImpl.DEFAULT_AUTH_RETRY_TIMEOUT_MS;
+    this.requestLocal = options?.requestLocalStart !== undefined;
 
-    // Align the handler state with any existing session override.
-    const sessionBucket = this.oauthManager.getSessionBucket(
+    if (options?.requestLocalStart !== undefined) {
+      const start = this.buckets.indexOf(options.requestLocalStart);
+      this.currentBucketIndex = start >= 0 ? start : 0;
+    } else {
+      this.alignWithSessionBucket();
+    }
+
+    logger.debug('BucketFailoverHandler initialized', {
       provider,
+      bucketCount: buckets.length,
+      buckets,
+    });
+  }
+
+  /** Align the handler state with any existing session override. */
+  private alignWithSessionBucket(): void {
+    const sessionBucket = this.oauthManager.getSessionBucket(
+      this.provider,
       this.metadata,
     );
     if (sessionBucket) {
@@ -102,18 +124,22 @@ export class BucketFailoverHandlerImpl implements BucketFailoverHandler {
       }
     } else if (this.buckets.length > 0) {
       // Default to the first configured bucket for this session.
-      this.oauthManager.setSessionBucket(
-        provider,
-        this.buckets[0],
-        this.metadata,
-      );
+      this.writeAttemptBucket(this.buckets[0]);
     }
+  }
 
-    logger.debug('BucketFailoverHandler initialized', {
-      provider,
-      bucketCount: buckets.length,
-      buckets,
-    });
+  /**
+   * Internal slot writes go through the owner's attempt channel when it has
+   * one, so they are never mistaken for a user's manual starting slot.
+   */
+  private writeAttemptBucket(bucket: string): void {
+    if (this.requestLocal) return;
+    const owner = this.oauthManager;
+    if (owner.setAttemptBucket !== undefined) {
+      owner.setAttemptBucket(this.provider, bucket, this.metadata);
+      return;
+    }
+    owner.setSessionBucket(this.provider, bucket, this.metadata);
   }
 
   /**
@@ -160,7 +186,9 @@ export class BucketFailoverHandlerImpl implements BucketFailoverHandler {
   private async tryFailoverInternal(
     context?: FailoverContext,
   ): Promise<boolean> {
-    this.lastFailoverReasons = {};
+    // A slot that already rejected this request keeps the reason it failed
+    // with; only a slot nobody classified is reported as skipped.
+    this.lastFailoverReasons = this.reasonsOfTriedBuckets();
     const authRetryTimeoutMs =
       context?.authRetryTimeoutMs ?? this.configuredAuthRetryTimeoutMs;
     this.syncCursorFromSession(context?.signal);
@@ -170,6 +198,9 @@ export class BucketFailoverHandlerImpl implements BucketFailoverHandler {
       logger.debug('No current bucket to classify');
       return false;
     }
+
+    if (this.requestLocal)
+      return this.rotateRequestSlot(currentBucket, context);
 
     const classification = await this.classifyTriggeringBucket(
       currentBucket,
@@ -199,7 +230,43 @@ export class BucketFailoverHandlerImpl implements BucketFailoverHandler {
     return false;
   }
 
+  unvisitedAlternativeCount(): number {
+    const current = this.getCurrentBucket();
+    return this.buckets.filter(
+      (slot) => slot !== current && !this.triedBucketsThisSession.has(slot),
+    ).length;
+  }
+
+  private rotateRequestSlot(
+    current: string,
+    context?: FailoverContext,
+  ): boolean {
+    this.recordTriggeringBucket(
+      current,
+      context?.triggeringReason ?? 'no-token',
+    );
+    for (let offset = 1; offset < this.buckets.length; offset++) {
+      const candidate =
+        this.buckets[(this.currentBucketIndex + offset) % this.buckets.length];
+      if (!this.triedBucketsThisSession.has(candidate)) {
+        return this.switchToBucket(candidate, 'pass-2 switch', context?.signal);
+      }
+    }
+    return false;
+  }
+
+  private reasonsOfTriedBuckets(): Record<string, BucketFailureReason> {
+    const retained: Record<string, BucketFailureReason> = {};
+    for (const [bucket, reason] of Object.entries(this.lastFailoverReasons)) {
+      if (this.triedBucketsThisSession.has(bucket) && reason !== 'skipped') {
+        retained[bucket] = reason;
+      }
+    }
+    return retained;
+  }
+
   private syncCursorFromSession(signal: AbortSignal | undefined): void {
+    if (this.requestLocal) return;
     const sessionBucket = this.oauthManager.getSessionBucket(
       this.provider,
       this.metadata,
@@ -428,7 +495,7 @@ export class BucketFailoverHandlerImpl implements BucketFailoverHandler {
     }
     this.triedBucketsThisSession.add(bucket);
     try {
-      this.oauthManager.setSessionBucket(this.provider, bucket, this.metadata);
+      this.writeAttemptBucket(bucket);
     } catch (setError) {
       logger.warn(`Failed to set session bucket during ${stage}: ${setError}`);
     }
@@ -777,11 +844,7 @@ export class BucketFailoverHandlerImpl implements BucketFailoverHandler {
     this.currentBucketIndex = 0;
     this.triedBucketsThisSession.clear();
     if (this.buckets.length > 0) {
-      this.oauthManager.setSessionBucket(
-        this.provider,
-        this.buckets[0],
-        this.metadata,
-      );
+      this.writeAttemptBucket(this.buckets[0]);
     }
     logger.debug('Bucket failover handler reset', {
       provider: this.provider,

@@ -12,19 +12,30 @@ import { z } from 'zod';
 /**
  * OAuth bucket authentication configuration
  */
-export interface AuthConfig {
-  type: 'oauth' | 'apikey';
-  buckets?: string[];
-}
+type OAuthAuthConfig =
+  | { type: 'oauth'; buckets?: string[]; bucketSelector?: never }
+  | { type: 'oauth'; bucketSelector: 'all'; buckets?: never };
+
+export type AuthConfig =
+  | OAuthAuthConfig
+  | { type: 'apikey'; buckets?: never; bucketSelector?: never };
 
 /**
  * Zod schema for AuthConfig validation
  */
-export const AuthConfigSchema = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal('oauth'),
-    buckets: z.array(z.string()).optional(),
-  }),
+export const AuthConfigSchema = z.union([
+  z
+    .object({
+      type: z.literal('oauth'),
+      buckets: z.array(z.string().regex(/^[^{}]+$/u)).optional(),
+      bucketSelector: z.literal('all').optional(),
+    })
+    .strict()
+    .refine(
+      (config): config is OAuthAuthConfig =>
+        config.buckets === undefined || config.bucketSelector === undefined,
+      'OAuth auth cannot specify both buckets and bucketSelector',
+    ),
   z
     .object({
       type: z.literal('apikey'),

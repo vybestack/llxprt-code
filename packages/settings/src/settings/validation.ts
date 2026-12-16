@@ -3,12 +3,13 @@
  */
 
 import { z } from 'zod';
-import type {
-  EphemeralSettings,
-  LoadBalancerProfile,
-  ModelParams,
-  Profile,
-  StandardProfile,
+import {
+  AuthConfigSchema,
+  type EphemeralSettings,
+  type LoadBalancerProfile,
+  type ModelParams,
+  type Profile,
+  type StandardProfile,
 } from '../profiles/types.js';
 
 /**
@@ -82,29 +83,18 @@ const trustedProviderRecordSchema =
 const modelParamsSchema = z.custom<ModelParams>(isSafeRecord);
 const ephemeralSettingsSchema = z.custom<EphemeralSettings>(isSafeRecord);
 
-const authConfigSchema = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal('oauth'),
-    buckets: z.array(z.string()).optional(),
-  }),
+const standardProfileSchema: z.ZodType<StandardProfile, z.ZodTypeDef, unknown> =
   z
     .object({
-      type: z.literal('apikey'),
+      version: z.literal(1),
+      type: z.literal('standard').optional(),
+      provider: z.string().min(1),
+      model: z.string().min(1),
+      modelParams: modelParamsSchema,
+      ephemeralSettings: ephemeralSettingsSchema,
+      auth: AuthConfigSchema.optional(),
     })
-    .strict(),
-]);
-
-const standardProfileSchema: z.ZodType<StandardProfile> = z
-  .object({
-    version: z.literal(1),
-    type: z.literal('standard').optional(),
-    provider: z.string().min(1),
-    model: z.string().min(1),
-    modelParams: modelParamsSchema,
-    ephemeralSettings: ephemeralSettingsSchema,
-    auth: authConfigSchema.optional(),
-  })
-  .passthrough();
+    .passthrough();
 
 /**
  * Shared load-balancer profile schema. A load balancer must reference at least
@@ -119,6 +109,7 @@ const loadBalancerProfileSchema: z.ZodType<LoadBalancerProfile> = z
     policy: z.union([z.literal('roundrobin'), z.literal('failover')]),
     profiles: z.array(z.string().min(1)).min(MIN_LOAD_BALANCER_MEMBERS),
     contextLimit: z.number().optional(),
+    auth: z.never().optional(),
     provider: z.string(),
     model: z.string(),
     modelParams: modelParamsSchema,

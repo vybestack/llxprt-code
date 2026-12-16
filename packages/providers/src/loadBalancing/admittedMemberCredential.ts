@@ -23,6 +23,7 @@ function credentialIdentity(member: Member): string {
     isResolvedSubProfile(member) ? (member.authKeyfile ?? null) : null,
     isResolvedSubProfile(member) ? (member.auth?.type ?? null) : null,
     isResolvedSubProfile(member) ? (member.auth?.buckets ?? null) : null,
+    isResolvedSubProfile(member) ? (member.auth?.bucketSelector ?? null) : null,
   ]);
 }
 

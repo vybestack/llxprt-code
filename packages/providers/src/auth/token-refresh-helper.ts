@@ -20,10 +20,14 @@ import type { OAuthToken, TokenStore } from './types.js';
 import type { ProviderRegistry } from './provider-registry.js';
 import type { ProactiveRenewalManager } from './proactive-renewal-manager.js';
 import { rethrowIfStoreOutage } from './token-store-outage.js';
+import { OAuthSlotRefreshError } from '../errors.js';
 
 const logger = new DebugLogger('llxprt:oauth:token');
 
-export type RefreshErrorPolicy = 'return-null' | 'throw';
+export type RefreshErrorPolicy =
+  | 'return-null'
+  | 'throw'
+  | 'report-slot-failure';
 
 /**
  * Releases refresh locks for one owner and retains each release failure until
@@ -392,7 +396,7 @@ export async function refreshTokenUnderLock(
 
   if (!lockAcquired) {
     signal?.throwIfAborted();
-    return handleRefreshLockMiss(
+    const refreshed = await handleRefreshLockMiss(
       providerName,
       bucketToUse,
       thirtySecondsFromNow,
@@ -401,11 +405,15 @@ export async function refreshTokenUnderLock(
       releases,
       signal,
     );
+    if (refreshed === null && errorPolicy === 'report-slot-failure') {
+      throw new OAuthSlotRefreshError('lock-wait-failed');
+    }
+    return refreshed;
   }
 
   try {
     signal?.throwIfAborted();
-    return await executeTokenRefresh(
+    const refreshed = await executeTokenRefresh(
       providerName,
       bucketToUse,
       token,
@@ -416,6 +424,10 @@ export async function refreshTokenUnderLock(
       signal,
       errorPolicy,
     );
+    if (refreshed === null && errorPolicy === 'report-slot-failure') {
+      throw new OAuthSlotRefreshError('refresh-failed');
+    }
+    return refreshed;
   } finally {
     await releases.release(providerName, bucketToUse);
   }

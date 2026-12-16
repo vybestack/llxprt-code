@@ -7,7 +7,10 @@
 import { readInvocationPolicyRecord } from '@vybestack/llxprt-code-core/runtime/RuntimeInvocationContext.js';
 import type { SettingsService } from '@vybestack/llxprt-code-settings';
 import { captureInvocationEphemerals } from '@vybestack/llxprt-code-core/runtime/RuntimeInvocationContext.js';
-import type { AuthPrecedenceResolver } from '@vybestack/llxprt-code-auth/precedence.js';
+import type {
+  AuthPrecedenceResolver,
+  ResolveAuthOptions,
+} from '@vybestack/llxprt-code-auth/precedence.js';
 
 export function composeProviderOwner(
   providerName: string,
@@ -62,6 +65,7 @@ export interface ProviderOwner {
     runtimeId?: string;
     profileId?: string;
     authIntent?: 'oauth' | 'apikey';
+    readOAuthToken?: ResolveAuthOptions['readOAuthToken'];
   }): ReturnType<AuthPrecedenceResolver['resolveAuthenticationResult']>;
   readNonOAuthAuthentication(): Promise<boolean>;
   readOAuthOnly(): Promise<boolean>;

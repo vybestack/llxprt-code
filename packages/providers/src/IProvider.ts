@@ -46,8 +46,12 @@ export type ProviderToolset = ToolDeclaration[];
  * @pseudocode provider-runtime-handling.md lines 10-16
  */
 import type { ProviderRetryOperations } from '@vybestack/llxprt-code-core/runtime/contracts/ProviderRetryOperations.js';
+import type { BucketRequestRecovery } from './auth/admittedOAuthBinding.js';
+import type { BoundOAuthAttempt } from './auth/oauthAttemptBinding.js';
 
-export interface GenerateChatOptions extends ProviderRetryOperations {
+export interface GenerateChatOptions
+  extends ProviderRetryOperations,
+    BucketRequestRecovery {
   modelParameters?: AdmittedModelParameters;
   runtimeKind?: RuntimeKind;
   requestDiagnostics?: ProviderRequestDiagnostics;
@@ -64,6 +68,7 @@ export interface GenerateChatOptions extends ProviderRetryOperations {
   onStreamLiveness?: (event: StreamLivenessEvent) => void;
   metadata?: Record<string, unknown>;
   promptEnvelopeTransportToken?: object;
+  oauthAttempt?: BoundOAuthAttempt;
   resolved?: {
     model?: string;
     baseURL?: string;
@@ -100,7 +105,7 @@ export interface GenerateChatOptions extends ProviderRetryOperations {
 export interface IProvider {
   name: string;
   isDefault?: boolean;
-  transportAttemptOwnership?: 'provider';
+  transportAttemptOwnership?: 'provider' | 'physical';
   getMediaTransportCapabilities?(): ProviderMediaTransportCapabilities;
   getModels(): Promise<IModel[]>;
   /**

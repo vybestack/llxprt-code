@@ -5,7 +5,7 @@
  */
 
 import type React from 'react';
-import { useMemo } from 'react';
+import { createContext, useContext, useMemo } from 'react';
 import { Box, Text } from 'ink';
 import type { IndividualToolCallDisplay } from '../../types.js';
 import { ToolCallStatus } from '../../types.js';
@@ -23,6 +23,9 @@ import { canonicalizeToolName } from '@vybestack/llxprt-code-tools';
 import { SHELL_COMMAND_NAME, SHELL_NAME } from '../../constants.js';
 import { useTodoContext } from '../../contexts/TodoContext.js';
 import { getBorderStyle } from '../../contexts/UnicodeRenderingContext.js';
+
+/** Disable inline approval when the layout owns a separate approval surface. */
+export const InlineToolApprovalContext = createContext(true);
 
 /** Runtime reads the tool group makes: the embedded shell and folder trust. */
 export type ToolGroupRuntime = ShellSessionRuntime & {
@@ -193,6 +196,7 @@ function renderToolCallItem(
   tool: IndividualToolCallDisplay,
   index: number,
   toolAwaitingApproval: IndividualToolCallDisplay | undefined,
+  showInlineApproval: boolean,
   availableTerminalHeightPerToolMessage: number | undefined,
   innerWidth: number,
   isFocused: boolean,
@@ -219,6 +223,7 @@ function renderToolCallItem(
   }
 
   const showMessageConfirmation =
+    showInlineApproval &&
     tool.status === ToolCallStatus.Confirming &&
     isConfirming &&
     tool.confirmationDetails !== undefined;
@@ -305,6 +310,7 @@ export const ToolGroupMessage: React.FC<ToolGroupMessageProps> = ({
   embeddedShellFocused,
 }) => {
   const { todos } = useTodoContext();
+  const showInlineApproval = useContext(InlineToolApprovalContext);
   const isTodoPanelEnabled = showTodoPanel;
 
   const textualTodoOutput = useMemo(
@@ -353,6 +359,7 @@ export const ToolGroupMessage: React.FC<ToolGroupMessageProps> = ({
           tool,
           index,
           toolAwaitingApproval,
+          showInlineApproval,
           availableTerminalHeightPerToolMessage,
           innerWidth,
           isFocused,

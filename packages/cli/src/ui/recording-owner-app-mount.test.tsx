@@ -112,7 +112,9 @@ describe('interactive Agent owner AppWrapper', () => {
       publishedTokens.push(count),
     );
     closers.push(async () => stopTokens());
-    const settings = createMockSettings({ ui: { theme: 'Default' } });
+    const settings = createMockSettings({
+      ui: { theme: 'Default', useAlternateBuffer: false },
+    });
     const runtime = runtimeAppFixture(
       agent,
       createRuntimeOwnerFeatures(
@@ -169,7 +171,7 @@ describe('interactive Agent owner AppWrapper', () => {
                         suppressStartupWelcome
                         resumedHistory={[
                           {
-                            speaker: 'human',
+                            speaker: 'ai',
                             blocks: [
                               {
                                 type: 'text',
@@ -202,10 +204,12 @@ describe('interactive Agent owner AppWrapper', () => {
       await waitFor(() => expect(view.lastFrame()).toMatch(/>\s*\/help/));
       view.stdin.write('\r');
       await waitFor(
-        () => expect(view.lastFrame()).toContain('Ctrl+C - Quit application'),
+        () => expect(view.lastFrame()).toContain('Enter - Send message'),
         { timeout: 5000 },
       );
-      expect(view.lastFrame()).toContain('Enter - Send message');
+      expect(view.lastFrame()).toContain(
+        'Esc - Cancel operation / Clear input',
+      );
       await agent.chat('live composition history '.repeat(500));
       await waitFor(
         () => expect(publishedTokens.at(-1) ?? 0).toBeGreaterThan(0),
@@ -301,7 +305,7 @@ describe('interactive Agent owner AppWrapper', () => {
           recordingOwner: 'agent',
         }).createAppProps()}
       />,
-      { settings },
+      { settings, terminal: { transcriptViewMode: 'all' } },
     );
     expect(view.lastFrame()).toBeDefined();
     const recordingPath = agent.session.getRecording().path;

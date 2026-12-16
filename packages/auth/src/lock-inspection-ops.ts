@@ -16,7 +16,6 @@ import {
 import type {
   AuthLockRecoveryResult,
   AuthLockStatus,
-  ForceRecoverOptions,
   LockSchemaClassification,
   LockStartTimeSource,
   TokenVisibility,
@@ -34,7 +33,6 @@ export interface LockInspectionDeps {
 }
 
 export interface LockRecoveryDeps extends LockInspectionDeps {
-  readonly readRawOwnerContent: (lockPath: string) => Promise<string>;
   readonly tryWinFence: (
     fencePath: string,
     owner: LockOwnerMetadata,
@@ -52,8 +50,9 @@ export interface OwnerFingerprint {
 }
 
 interface LockFileRead {
-  readonly content: string | null;
-  readonly mtimeMs: number | null;
+  readonly bytes: Buffer;
+  readonly mtimeMs: number;
+  readonly fileIdentity: string;
 }
 
 interface OwnerClassification {
@@ -65,26 +64,7 @@ interface OwnerClassification {
   readonly liveness: OwnerLiveness;
 }
 
-type FencedOwnerRead =
-  | { readonly state: 'absent' }
-  | { readonly state: 'changed' }
-  | { readonly state: 'unchanged'; readonly owner: OwnerClassification };
-
-interface SafeRecoveryContext {
-  readonly provider: string;
-  readonly bucket: string;
-  readonly canonicalPath: string;
-  readonly fencePath: string;
-  readonly fingerprint: OwnerFingerprint;
-  readonly owner: LockOwnerMetadata;
-}
-
 type FilesystemLockStatus = Omit<AuthLockStatus, 'tokenVisibility'>;
-
-interface FilesystemLockSnapshot {
-  readonly status: FilesystemLockStatus;
-  readonly rawContent: string | null;
-}
 
 function errnoCodeOf(error: unknown): string | undefined {
   if (
@@ -180,18 +160,6 @@ function resolveTokenVisibility(
   });
 }
 
-function buildOwnerFingerprint(rawContent: string): OwnerFingerprint {
-  const versioned = parseOwnerMetadata(rawContent);
-  if (versioned !== null) {
-    return { ownerToken: versioned.ownerToken, rawContent };
-  }
-  const legacy = parseLegacyLockRecord(rawContent);
-  return {
-    ownerToken: legacy?.ownerToken ?? null,
-    rawContent,
-  };
-}
-
 async function closeHandle(
   handle: fs.FileHandle,
   operationError: unknown,
@@ -208,9 +176,13 @@ async function closeHandle(
 async function readOpenLockFile(handle: fs.FileHandle): Promise<LockFileRead> {
   let operationError: unknown;
   try {
-    const stat = await handle.stat();
-    const content = await handle.readFile('utf8');
-    return { content, mtimeMs: Number(stat.mtimeMs) };
+    const stat = await handle.stat({ bigint: true });
+    const bytes = await handle.readFile();
+    return {
+      bytes,
+      mtimeMs: Number(stat.mtimeMs),
+      fileIdentity: `${stat.dev}:${stat.ino}:${stat.birthtimeNs}:${stat.ctimeNs}`,
+    };
   } catch (error) {
     operationError = error;
     throw error;
@@ -219,7 +191,7 @@ async function readOpenLockFile(handle: fs.FileHandle): Promise<LockFileRead> {
   }
 }
 
-async function readLockFile(lockPath: string): Promise<LockFileRead> {
+async function readLockFile(lockPath: string): Promise<LockFileRead | null> {
   try {
     const handle = await fs.open(lockPath, 'r');
     return await readOpenLockFile(handle);
@@ -227,7 +199,7 @@ async function readLockFile(lockPath: string): Promise<LockFileRead> {
     if (!isErrnoCode(error, 'ENOENT')) {
       throw error;
     }
-    return { content: null, mtimeMs: null };
+    return null;
   }
 }
 
@@ -273,45 +245,38 @@ async function inspectFilesystemLock(
   provider: string,
   bucket: string | undefined,
   resolvedBucket: string,
-): Promise<FilesystemLockSnapshot> {
+): Promise<FilesystemLockStatus> {
   const lockPath = deps.authLockFilePath(provider, bucket);
   const lockFile = await readLockFile(lockPath);
-  if (lockFile.content === null || lockFile.mtimeMs === null) {
+  if (lockFile === null) {
     return {
-      rawContent: null,
-      status: {
-        provider,
-        bucket: resolvedBucket,
-        exists: false,
-        canonicalPath: lockPath,
-        classification: 'absent',
-        ownerPid: null,
-        ownerHostname: null,
-        ownerStartTimeMs: null,
-        ownerStartTimeSource: 'unavailable',
-        liveness: { status: 'unverifiable' },
-        ageMs: null,
-      },
+      provider,
+      bucket: resolvedBucket,
+      exists: false,
+      canonicalPath: lockPath,
+      classification: 'absent',
+      ownerPid: null,
+      ownerHostname: null,
+      ownerStartTimeMs: null,
+      ownerStartTimeSource: 'unavailable',
+      liveness: { status: 'unverifiable' },
+      ageMs: null,
     };
   }
 
-  const owner = await classifyOwner(lockFile.content);
+  const owner = await classifyOwner(lockFile.bytes.toString('utf8'));
   return {
-    rawContent: lockFile.content,
-    status: {
-      provider,
-      bucket: resolvedBucket,
-      exists: true,
-      canonicalPath: lockPath,
-      classification: owner.classification,
-      ownerPid: owner.ownerPid,
-      ownerHostname: owner.ownerHostname,
-      ownerStartTimeMs: owner.ownerStartTimeMs,
-      ownerStartTimeSource: owner.ownerStartTimeSource,
-      liveness: owner.liveness,
-      ageMs:
-        lockFile.mtimeMs > 0 ? Date.now() - Number(lockFile.mtimeMs) : null,
-    },
+    provider,
+    bucket: resolvedBucket,
+    exists: true,
+    canonicalPath: lockPath,
+    classification: owner.classification,
+    ownerPid: owner.ownerPid,
+    ownerHostname: owner.ownerHostname,
+    ownerStartTimeMs: owner.ownerStartTimeMs,
+    ownerStartTimeSource: owner.ownerStartTimeSource,
+    liveness: owner.liveness,
+    ageMs: lockFile.mtimeMs > 0 ? Date.now() - Number(lockFile.mtimeMs) : null,
   };
 }
 
@@ -325,299 +290,99 @@ export async function inspectAuthLock(
     inspectFilesystemLock(deps, provider, bucket, resolvedBucket),
     resolveTokenVisibility(deps, provider, resolvedBucket),
   ]);
-  return { ...snapshot.status, tokenVisibility };
+  return { ...snapshot, tokenVisibility };
 }
 
-function alreadyAbsentRecovery(
+async function recoverLock(
+  deps: LockRecoveryDeps,
   provider: string,
   bucket: string,
-  canonicalPath: string,
-): AuthLockRecoveryResult {
-  return {
+  force: boolean,
+): Promise<AuthLockRecoveryResult> {
+  const canonicalPath = deps.authLockFilePath(provider, bucket);
+  const result = (
+    recovered: boolean,
+    reason: string,
+  ): AuthLockRecoveryResult => ({
     provider,
     bucket,
-    recovered: true,
-    reason: 'Lock was already absent after fenced takeover',
     canonicalPath,
-  };
-}
-
-async function readUnchangedOwnerUnderFence(
-  deps: LockRecoveryDeps,
-  lockPath: string,
-  fingerprint: OwnerFingerprint,
-): Promise<FencedOwnerRead> {
-  let content: string;
-  try {
-    content = await deps.readRawOwnerContent(lockPath);
-  } catch (error) {
-    if (isErrnoCode(error, 'ENOENT')) {
-      return { state: 'absent' };
-    }
-    throw error;
-  }
-  if (content !== fingerprint.rawContent) {
-    return { state: 'changed' };
-  }
-  const observed = buildOwnerFingerprint(content);
-  if (observed.ownerToken !== fingerprint.ownerToken) {
-    return { state: 'changed' };
-  }
-  return { state: 'unchanged', owner: await classifyOwner(content) };
-}
-
-async function recoverDeadOwnerUnderFence(
-  deps: LockRecoveryDeps,
-  context: SafeRecoveryContext,
-): Promise<AuthLockRecoveryResult> {
-  const fenceResult = await deps.tryWinFence(context.fencePath, context.owner);
-  if (fenceResult === 'lost') {
-    return notRecovered(
-      context.provider,
-      context.bucket,
-      context.canonicalPath,
-      'Another contender holds the recovery fence',
-    );
-  }
-
-  const postFenceOwner = await readUnchangedOwnerUnderFence(
-    deps,
-    context.canonicalPath,
-    context.fingerprint,
-  );
-  if (postFenceOwner.state === 'absent') {
-    return alreadyAbsentRecovery(
-      context.provider,
-      context.bucket,
-      context.canonicalPath,
-    );
-  }
-  if (
-    postFenceOwner.state === 'changed' ||
-    postFenceOwner.owner.classification !== 'versioned' ||
-    postFenceOwner.owner.liveness.status !== 'dead'
-  ) {
-    return notRecovered(
-      context.provider,
-      context.bucket,
-      context.canonicalPath,
-      'Lock owner changed or is no longer provably dead during fenced recovery',
-    );
-  }
-
-  await deps.removeFileIfExists(context.canonicalPath);
-  return {
-    provider: context.provider,
-    bucket: context.bucket,
-    recovered: true,
-    reason: 'Lock recovered via fenced takeover',
-    canonicalPath: context.canonicalPath,
-  };
-}
-
-export async function recoverAuthLock(
-  deps: LockRecoveryDeps,
-  provider: string,
-  bucket: string | undefined,
-  resolvedBucket: string,
-): Promise<AuthLockRecoveryResult> {
-  const snapshot = await inspectFilesystemLock(
-    deps,
-    provider,
-    bucket,
-    resolvedBucket,
-  );
-  const { status, rawContent } = snapshot;
-  if (!status.exists || rawContent === null) {
-    return notRecovered(
-      provider,
-      resolvedBucket,
-      status.canonicalPath,
-      'No lock file present',
-    );
-  }
-  if (status.classification !== 'versioned') {
-    return notRecovered(
-      provider,
-      resolvedBucket,
-      status.canonicalPath,
-      `Lock is ${status.classification}; use force recovery to remove it`,
-    );
-  }
-  if (status.liveness.status !== 'dead') {
-    return notRecovered(
-      provider,
-      resolvedBucket,
-      status.canonicalPath,
-      `Owner is ${status.liveness.status}, not provably dead`,
-    );
-  }
-
-  const owner = await buildCurrentProcessOwnerMetadata(500);
-  const context: SafeRecoveryContext = {
-    provider,
-    bucket: resolvedBucket,
-    canonicalPath: status.canonicalPath,
-    fencePath: `${status.canonicalPath}.fence`,
-    fingerprint: buildOwnerFingerprint(rawContent),
-    owner,
-  };
-  return runWithFenceCleanup(
-    () => recoverDeadOwnerUnderFence(deps, context),
-    () => deps.removeOwnedFile(context.fencePath, owner.ownerToken),
-  );
-}
-
-function validateForceRecoveryStatus(
-  status: FilesystemLockStatus,
-  options: ForceRecoverOptions,
-): AuthLockRecoveryResult | null {
-  if (!status.exists) {
-    return notRecovered(
-      status.provider,
-      status.bucket,
-      status.canonicalPath,
-      'No lock file present',
-    );
-  }
-  if (status.liveness.status === 'live') {
-    return notRecovered(
-      status.provider,
-      status.bucket,
-      status.canonicalPath,
-      `Owner PID ${status.ownerPid} is verified-live — refusing to remove`,
-    );
-  }
-  const needsAck =
-    status.classification === 'legacy' ||
-    status.classification === 'malformed' ||
-    status.liveness.status === 'unverifiable';
-  if (!needsAck || options.acknowledgeAllStopped) {
-    return null;
-  }
-  return notRecovered(
-    status.provider,
-    status.bucket,
-    status.canonicalPath,
-    `Lock is ${status.classification}/${status.liveness.status}. ` +
-      'Add --i-have-stopped-all-processes to acknowledge that all LLxprt ' +
-      'processes sharing this path have been stopped.',
-  );
-}
-
-function validateForceRecoveryOwnerUnderFence(
-  status: FilesystemLockStatus,
-  observed: OwnerClassification | null,
-  options: ForceRecoverOptions,
-): AuthLockRecoveryResult | null {
+    recovered,
+    reason,
+  });
+  const observed = await readLockFile(canonicalPath);
   if (observed === null) {
-    return notRecovered(
-      status.provider,
-      status.bucket,
-      status.canonicalPath,
-      'Lock content or owner changed since inspection — refusing to delete a potential successor',
-    );
+    return result(false, 'No lock file present');
   }
-  if (observed.liveness.status === 'live') {
-    return notRecovered(
-      status.provider,
-      status.bucket,
-      status.canonicalPath,
-      `Owner PID ${observed.ownerPid} became verified-live — refusing to remove`,
-    );
-  }
-  if (observed.liveness.status !== 'dead' && !options.acknowledgeAllStopped) {
-    return notRecovered(
-      status.provider,
-      status.bucket,
-      status.canonicalPath,
-      'Lock remains unverifiable and requires explicit acknowledgment',
-    );
-  }
-  return null;
-}
-
-export async function forceRecoverAuthLock(
-  deps: LockRecoveryDeps,
-  provider: string,
-  bucket: string | undefined,
-  resolvedBucket: string,
-  options: ForceRecoverOptions,
-): Promise<AuthLockRecoveryResult> {
-  const snapshot = await inspectFilesystemLock(
-    deps,
-    provider,
-    bucket,
-    resolvedBucket,
-  );
-  const { status, rawContent } = snapshot;
-  const invalidStatus = validateForceRecoveryStatus(status, options);
-  if (invalidStatus !== null) {
-    return invalidStatus;
-  }
-  if (rawContent === null) {
-    return notRecovered(
-      provider,
-      resolvedBucket,
-      status.canonicalPath,
-      'No lock file present',
-    );
+  if (!force) {
+    const owner = await classifyOwner(observed.bytes.toString('utf8'));
+    if (owner.classification !== 'versioned') {
+      return result(
+        false,
+        `Lock is ${owner.classification}; use force recovery to remove it`,
+      );
+    }
+    if (owner.liveness.status !== 'dead') {
+      return result(
+        false,
+        `Owner is ${owner.liveness.status}, not provably dead`,
+      );
+    }
   }
 
-  const fingerprint = buildOwnerFingerprint(rawContent);
-  const owner = await buildCurrentProcessOwnerMetadata(500);
-  const fencePath = `${status.canonicalPath}.fence`;
+  const contender = await buildCurrentProcessOwnerMetadata(500);
+  const fencePath = `${canonicalPath}.fence`;
   return runWithFenceCleanup(
     async () => {
-      const fenceResult = await deps.tryWinFence(fencePath, owner);
-      if (fenceResult === 'lost') {
-        return notRecovered(
-          provider,
-          resolvedBucket,
-          status.canonicalPath,
-          'Another contender holds the recovery fence',
+      if ((await deps.tryWinFence(fencePath, contender)) === 'lost') {
+        return result(false, 'Another contender holds the recovery fence');
+      }
+      const current = await readLockFile(canonicalPath);
+      if (current === null) {
+        return result(false, 'Lock was already absent after fenced takeover');
+      }
+      if (
+        current.fileIdentity !== observed.fileIdentity ||
+        !current.bytes.equals(observed.bytes)
+      ) {
+        return result(
+          false,
+          'Lock file changed since inspection; refusing to remove a potential successor',
         );
       }
-
-      const postFenceOwner = await readUnchangedOwnerUnderFence(
-        deps,
-        status.canonicalPath,
-        fingerprint,
-      );
-      if (postFenceOwner.state === 'absent') {
-        return alreadyAbsentRecovery(
-          provider,
-          resolvedBucket,
-          status.canonicalPath,
-        );
+      if (!force) {
+        const owner = await classifyOwner(current.bytes.toString('utf8'));
+        if (owner.liveness.status !== 'dead') {
+          return result(
+            false,
+            'Owner is no longer provably dead during fenced recovery',
+          );
+        }
       }
-      const invalidOwner = validateForceRecoveryOwnerUnderFence(
-        status,
-        postFenceOwner.state === 'unchanged' ? postFenceOwner.owner : null,
-        options,
+      await deps.removeFileIfExists(canonicalPath);
+      return result(
+        true,
+        force
+          ? 'Auth lock force-removed'
+          : 'Lock recovered via fenced takeover',
       );
-      if (invalidOwner !== null) {
-        return invalidOwner;
-      }
-
-      await deps.removeFileIfExists(status.canonicalPath);
-      return {
-        provider,
-        bucket: resolvedBucket,
-        recovered: true,
-        reason: `Lock force-removed (${status.classification}/${status.liveness.status})`,
-        canonicalPath: status.canonicalPath,
-      };
     },
-    () => deps.removeOwnedFile(fencePath, owner.ownerToken),
+    () => deps.removeOwnedFile(fencePath, contender.ownerToken),
   );
 }
 
-function notRecovered(
+export function recoverAuthLock(
+  deps: LockRecoveryDeps,
   provider: string,
   bucket: string,
-  canonicalPath: string,
-  reason: string,
-): AuthLockRecoveryResult {
-  return { provider, bucket, recovered: false, reason, canonicalPath };
+): Promise<AuthLockRecoveryResult> {
+  return recoverLock(deps, provider, bucket, false);
+}
+
+export function forceRecoverAuthLock(
+  deps: LockRecoveryDeps,
+  provider: string,
+  bucket: string,
+): Promise<AuthLockRecoveryResult> {
+  return recoverLock(deps, provider, bucket, true);
 }

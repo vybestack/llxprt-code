@@ -83,6 +83,7 @@ describe('issue #1844 – OpenAI terminal metadata propagation', () => {
       },
       textToolParser: { parse: () => ({ toolCalls: [], cleanedContent: '' }) },
       logger: { debug: vi.fn(), warn: vi.fn(), log: vi.fn() },
+      explicitOpenAIToolFormat: false,
     };
 
     const results = await collectResults(
@@ -110,6 +111,7 @@ describe('issue #1844 – OpenAI terminal metadata propagation', () => {
       },
       textToolParser: { parse: () => ({ toolCalls: [], cleanedContent: '' }) },
       logger: { debug: vi.fn(), warn: vi.fn(), log: vi.fn() },
+      explicitOpenAIToolFormat: false,
     };
 
     const results = await collectResults(

@@ -327,8 +327,17 @@ describe('keyMatchers', () => {
     },
     {
       command: Command.TOGGLE_TODO_DIALOG,
-      positive: [createKey('q', { ctrl: true })],
-      negative: [createKey('q'), createKey('t', { ctrl: true })],
+      positive: [createKey('f10')],
+      negative: [createKey('q', { ctrl: true }), createKey('backspace')],
+    },
+    {
+      command: Command.TOGGLE_TRANSCRIPT_VIEW,
+      positive: [createKey('f6')],
+      negative: [
+        createKey('w', { ctrl: true }),
+        createKey('f10'),
+        createKey('f12'),
+      ],
     },
     {
       command: Command.SHOW_IDE_CONTEXT_DETAIL,

@@ -8,6 +8,10 @@ import type React from 'react';
 
 export const SCROLL_TO_ITEM_END = Number.MAX_SAFE_INTEGER;
 
+export type VirtualizedListScrollPosition =
+  | { isStickingToBottom: true }
+  | { isStickingToBottom: false; key: string; offset: number };
+
 export type VirtualizedListProps<T> = {
   data: T[];
   renderItem: (info: { item: T; index: number }) => React.ReactElement;
@@ -15,6 +19,8 @@ export type VirtualizedListProps<T> = {
   keyExtractor: (item: T, index: number) => string;
   initialScrollIndex?: number;
   initialScrollOffsetInIndex?: number;
+  initialScrollPosition?: VirtualizedListScrollPosition;
+  onScrollPositionChange?: (position: VirtualizedListScrollPosition) => void;
   scrollbarThumbColor?: string;
 };
 

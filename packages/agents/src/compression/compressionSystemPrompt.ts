@@ -171,6 +171,23 @@ export async function buildCompressionSystemInstruction(
   return corePrompt;
 }
 
+export function scopeCompressionModelParameters(
+  parameters: AdmittedModelParameters | undefined,
+  metadata: Readonly<Record<string, unknown>> | undefined,
+): AdmittedModelParameters | undefined {
+  if (
+    parameters?.route === undefined ||
+    metadata?.authIntent !== 'oauth' ||
+    typeof metadata.profileId !== 'string'
+  ) {
+    return parameters;
+  }
+  return {
+    ...parameters,
+    route: { ...parameters.route, profileName: metadata.profileId },
+  };
+}
+
 /**
  * Build the complete `generateChatCompletion` options for a compression call.
  *
@@ -216,7 +233,10 @@ export async function buildCompressionChatOptions(params: {
     throw new Error('Compression requires a prepared provider invocation');
   return {
     contents: params.contents,
-    modelParameters: params.modelParameters,
+    modelParameters: scopeCompressionModelParameters(
+      params.modelParameters,
+      params.providerRuntime.metadata,
+    ),
     tools: undefined,
     invocation: params.invocation,
     resolved: params.resolvedOptions,

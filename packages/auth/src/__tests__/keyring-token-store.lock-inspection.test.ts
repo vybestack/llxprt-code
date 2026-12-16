@@ -290,7 +290,7 @@ describe('KeyringTokenStore lock inspection API (issue #2819)', () => {
     await expect(fs.stat(lockPath)).resolves.toBeDefined();
   });
 
-  it('forceRecoverAuthLock removes a legacy lock with ack after fingerprint match', async () => {
+  it('forceRecoverAuthLock removes a legacy lock after fingerprint match', async () => {
     const store = createStore();
     await store.saveToken('codex', validToken, 'default');
 
@@ -302,9 +302,7 @@ describe('KeyringTokenStore lock inspection API (issue #2819)', () => {
       { mode: 0o600 },
     );
 
-    const result = await store.forceRecoverAuthLock('codex', 'default', {
-      acknowledgeAllStopped: true,
-    });
+    const result = await store.forceRecoverAuthLock('codex', 'default');
     expect(result.recovered).toBe(true);
     await expect(fs.stat(lockPath)).rejects.toThrow('ENOENT');
 
@@ -314,7 +312,7 @@ describe('KeyringTokenStore lock inspection API (issue #2819)', () => {
 
   describe.skipIf(!['darwin', 'linux', 'freebsd'].includes(process.platform))(
     () => {
-      it('forceRecoverAuthLock refuses a verified-live owner even with acknowledgment', async () => {
+      it('forceRecoverAuthLock removes a verified-live owner', async () => {
         const store = createStore();
         const owner = await buildCurrentProcessOwnerMetadata(500);
         expect(owner.startTimeSource).toBe('canonical');
@@ -324,33 +322,23 @@ describe('KeyringTokenStore lock inspection API (issue #2819)', () => {
           mode: 0o600,
         });
 
-        const result = await store.forceRecoverAuthLock('codex', 'default', {
-          acknowledgeAllStopped: true,
+        const result = await store.forceRecoverAuthLock('codex', 'default');
+        expect(result.recovered).toBe(true);
+        await expect(fs.stat(lockPath)).rejects.toMatchObject({
+          code: 'ENOENT',
         });
-        expect(result.recovered).toBe(false);
-        expect(result.reason).toContain('live');
-        await expect(fs.stat(lockPath)).resolves.toBeDefined();
       });
     },
   );
 
-  it('forceRecoverAuthLock requires explicit acknowledgment for legacy residue', async () => {
+  it('force removes malformed residue', async () => {
     const store = createStore();
     const lockPath = authLockPath('codex', 'default');
     await fs.mkdir(lockDir, { recursive: true });
     await fs.writeFile(lockPath, 'not valid json', { mode: 0o600 });
 
-    const resultWithoutAck = await store.forceRecoverAuthLock(
-      'codex',
-      'default',
-    );
-    expect(resultWithoutAck.recovered).toBe(false);
-    expect(resultWithoutAck.reason).toContain('acknowledge');
-
-    const resultWithAck = await store.forceRecoverAuthLock('codex', 'default', {
-      acknowledgeAllStopped: true,
-    });
-    expect(resultWithAck.recovered).toBe(true);
+    const result = await store.forceRecoverAuthLock('codex', 'default');
+    expect(result.recovered).toBe(true);
     await expect(fs.stat(lockPath)).rejects.toThrow('ENOENT');
   });
 
@@ -381,14 +369,12 @@ describe('KeyringTokenStore lock inspection API (issue #2819)', () => {
       );
 
     try {
-      const result = await store.forceRecoverAuthLock('codex', 'default', {
-        acknowledgeAllStopped: true,
-      });
+      const result = await store.forceRecoverAuthLock('codex', 'default');
 
       expect(result).toMatchObject({
         recovered: false,
         reason:
-          'Lock content or owner changed since inspection — refusing to delete a potential successor',
+          'Lock file changed since inspection; refusing to remove a potential successor',
       });
       expect(await fs.readFile(lockPath, 'utf8')).toBe(
         serializeOwnerMetadata(successor),
@@ -415,9 +401,7 @@ describe('KeyringTokenStore lock inspection API (issue #2819)', () => {
       { mode: 0o600 },
     );
 
-    const result = await store.forceRecoverAuthLock('codex', 'default', {
-      acknowledgeAllStopped: true,
-    });
+    const result = await store.forceRecoverAuthLock('codex', 'default');
 
     expect(result).toMatchObject({
       recovered: false,

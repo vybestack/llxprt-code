@@ -59,6 +59,18 @@ Tool format override set to 'hermes' for provider 'ollama'.
 Tool format override cleared for provider 'ollama'. Using auto-detection.
 ```
 
+For an OpenAI-compatible provider using a Qwen-named chat model, force native
+OpenAI tool handling for the current session, then return to Qwen text parsing
+when desired:
+
+```text
+> /toolformat openai
+Tool format override set to 'openai' for provider 'openai'.
+
+> /toolformat auto
+Tool format override cleared for provider 'openai'. Using auto-detection.
+```
+
 ## Provider `toolFormat` setting
 
 You can set a persistent default in the provider configuration:

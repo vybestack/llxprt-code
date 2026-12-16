@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import * as path from 'node:path';
 import * as os from 'node:os';
+import type { AuthLockLease } from '../token-store.js';
 import { KeyringTokenStore } from '../keyring-token-store.js';
 import { buildOwnerMetadata } from '../lock-owner.js';
 import type { IDebugLogger, ISecureStore } from '../interfaces/index.js';
@@ -391,13 +392,14 @@ describe('KeyringTokenStore advisory lock behavior', () => {
     const storeA = createStore();
     const storeB = createStore();
 
-    expect(await storeA.acquireAuthLock('codex', { waitMs: 500 })).toBe(true);
+    const lease = await storeA.acquireAuthLock('codex', { waitMs: 500 });
+    if (lease === false) throw new Error('Expected auth lease');
     expect(await storeB.acquireRefreshLock('codex', { waitMs: 500 })).toBe(
       true,
     );
 
     await storeB.releaseRefreshLock('codex');
-    await storeA.releaseAuthLock('codex');
+    await lease.release();
   });
 
   it('hands off a token through a real store while waiting on another owner', async () => {
@@ -412,7 +414,8 @@ describe('KeyringTokenStore advisory lock behavior', () => {
       lockDir,
       logger: createNoOpLogger(),
     });
-    expect(await storeA.acquireAuthLock('codex', { waitMs: 500 })).toBe(true);
+    const lease = await storeA.acquireAuthLock('codex', { waitMs: 500 });
+    if (lease === false) throw new Error('Expected auth lease');
     const waiter = storeB.acquireAuthLock('codex', {
       waitMs: 1_000,
       onWait: async () => (await storeB.getToken('codex', 'work')) !== null,
@@ -431,7 +434,7 @@ describe('KeyringTokenStore advisory lock behavior', () => {
     expect((await storeB.getToken('codex', 'work'))?.access_token).toBe(
       'handoff-token',
     );
-    await storeA.releaseAuthLock('codex');
+    await lease.release();
   });
 
   it('does not expose a fixed lock pathname when atomic publication fails', async () => {
@@ -589,8 +592,13 @@ describe('KeyringTokenStore advisory lock behavior', () => {
             lockType: 'auth',
             acquire: (store: KeyringTokenStore, waitMs: number) =>
               store.acquireAuthLock('subprocess', { waitMs }),
-            release: (store: KeyringTokenStore) =>
-              store.releaseAuthLock('subprocess'),
+            release: (
+              _store: KeyringTokenStore,
+              acquired: AuthLockLease | boolean,
+            ) =>
+              typeof acquired === 'object'
+                ? acquired.release()
+                : Promise.resolve(),
           },
           {
             lockType: 'refresh',
@@ -610,8 +618,11 @@ describe('KeyringTokenStore advisory lock behavior', () => {
             readonly acquire: (
               store: KeyringTokenStore,
               waitMs: number,
-            ) => Promise<boolean>;
-            readonly release: (store: KeyringTokenStore) => Promise<void>;
+            ) => Promise<AuthLockLease | boolean>;
+            readonly release: (
+              store: KeyringTokenStore,
+              acquired: AuthLockLease | boolean,
+            ) => Promise<void>;
           }) => {
             const lockFile = path.join(lockDir, `subprocess-${lockType}.lock`);
             await fs.mkdir(lockDir, { recursive: true });
@@ -642,8 +653,9 @@ describe('KeyringTokenStore advisory lock behavior', () => {
             } finally {
               await stopChild(child);
             }
-            expect(await acquire(store, 1_000)).toBe(true);
-            await release(store);
+            const acquired = await acquire(store, 1_000);
+            expect(acquired).toBeTruthy();
+            await release(store, acquired);
           },
         );
       });

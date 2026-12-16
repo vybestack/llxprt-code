@@ -53,7 +53,7 @@ export class AsyncTaskAutoTrigger {
   constructor(
     private readonly taskManager: Pick<
       AsyncTaskManager,
-      'onTaskCompleted' | 'onTaskFailed'
+      'onTaskCompleted' | 'onTaskFailed' | 'onTaskCancelled'
     >,
     private readonly reminderService: AsyncTaskReminderService,
     isAgentBusy: () => boolean,
@@ -116,6 +116,15 @@ export class AsyncTaskAutoTrigger {
   }
 
   /**
+   * Called when an async task is cancelled (abort or /task end).
+   * Schedules an auto-trigger check so the cancellation is reported like any
+   * other terminal state — a cancelled task must never end silently.
+   */
+  onTaskCancelled(_task: AsyncTaskInfo): void {
+    this.scheduleAutoTriggerCheck();
+  }
+
+  /**
    * Called when a shell job reaches a terminal state (completed, failed, or
    * cancelled). Coalesces rapid completions via a debounce timer so multiple
    * jobs finishing seconds apart produce a single notification.
@@ -143,10 +152,14 @@ export class AsyncTaskAutoTrigger {
     const unsubFailed = this.taskManager.onTaskFailed(() =>
       subscription.schedule(),
     );
+    const unsubCancelled = this.taskManager.onTaskCancelled(() =>
+      subscription.schedule(),
+    );
 
     const localUnsubscribeFunctions: Array<() => void> = [
       unsubComplete,
       unsubFailed,
+      unsubCancelled,
     ];
 
     if (this.shellSource !== undefined) {

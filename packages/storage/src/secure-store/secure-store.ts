@@ -716,7 +716,7 @@ export class SecureStore {
 
   // ─── CRUD: list() ────────────────────────────────────────────────────────
 
-  async list(): Promise<string[]> {
+  async list(options?: { readonly strict?: boolean }): Promise<string[]> {
     assertRuntimeNotReplaced();
     const keys = new Set<string>();
 
@@ -725,8 +725,8 @@ export class SecureStore {
       try {
         const creds = await adapter.findCredentials(this.serviceName);
         this.addKeyringAccounts(keys, creds);
-      } catch {
-        // Keyring enumeration failed
+      } catch (error) {
+        if (options?.strict === true) throw error;
       }
     }
 
@@ -735,9 +735,7 @@ export class SecureStore {
       this.addFallbackFileKeys(keys, files);
     } catch (error) {
       const err = error as NodeJS.ErrnoException;
-      if (err.code !== 'ENOENT') {
-        // Non-missing-dir errors
-      }
+      if (options?.strict === true && err.code !== 'ENOENT') throw error;
     }
 
     const sorted = Array.from(keys).sort();

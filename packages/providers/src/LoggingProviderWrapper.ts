@@ -187,6 +187,10 @@ export class LoggingProviderWrapper implements IProvider {
    * @requirement REQ-SP3-003
    * Access to the wrapped provider for unwrapping if needed.
    */
+  get transportAttemptOwnership(): IProvider['transportAttemptOwnership'] {
+    return this.wrapped.transportAttemptOwnership;
+  }
+
   get wrappedProvider(): IProvider {
     return this.wrapped;
   }

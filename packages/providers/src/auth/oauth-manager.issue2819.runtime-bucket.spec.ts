@@ -134,6 +134,40 @@ describe('named OAuth login runtime bucket activation', () => {
     },
   );
 
+  it('leaves the slot choice to the request when the profile selects every stored slot', async () => {
+    const settingsService = new SettingsService();
+    const config = acquireIssueConfig({
+      sessionId: 'issue1468',
+      targetDir: process.cwd(),
+      cwd: process.cwd(),
+      debugMode: false,
+      model: 'gpt-5',
+    });
+    acquireIssueSettings(config, settingsService);
+    const tokenStore = new MockTokenStore();
+    const manager = new OAuthManager(tokenStore, createFakeOAuthSettings(), {
+      config,
+      readSessionAuthPolicy: readFixtureSessionAuthPolicy(settingsService),
+    });
+    resetIssue1468Mocks();
+    registerProvider(manager);
+    settingsService.setCurrentProfileName('all-profile');
+    mockLoadProfile.mockResolvedValue({
+      provider: 'codex',
+      auth: { type: 'oauth', bucketSelector: 'all' },
+    });
+    await tokenStore.saveToken('codex', validToken('named-token'), 'named');
+
+    await manager.activateNamedLoginBucket('codex', 'named');
+
+    expect(
+      manager.getSessionBucket('codex', {
+        providerId: 'codex',
+        profileId: 'all-profile',
+      }),
+    ).toBeUndefined();
+  });
+
   it('does not activate a bucket when the active profile uses another provider', async () => {
     const settingsService = new SettingsService();
     const config = acquireIssueConfig({

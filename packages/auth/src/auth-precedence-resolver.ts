@@ -187,7 +187,7 @@ export class AuthPrecedenceResolver {
         settingsService,
         providerKey,
         trace,
-        options?.profileId,
+        options,
       );
       if (oauthAuth !== null) return oauthAuth;
     }
@@ -340,19 +340,22 @@ export class AuthPrecedenceResolver {
     settingsService: ISettingsService,
     providerKey: string | undefined,
     trace: ResolutionTrace,
-    profileId?: string,
+    options: ResolveAuthOptions | undefined,
   ): Promise<ResolvedBearer | null> {
     const context = this.buildOAuthContext(
       settingsService,
       providerKey,
-      profileId,
+      options?.profileId,
     );
     if ((await this.isOAuthDisabledByManager()) === true) return null;
     const remediation = `Run /auth ${this.config.oauthProvider} login to authenticate.`;
     trace.configuredSource = true;
     trace.remediation = remediation;
     try {
-      const credential = await this.fetchOAuthCredential(context);
+      const credential = await this.fetchOAuthCredential(
+        context,
+        options?.readOAuthToken,
+      );
       if (credential === null) {
         trace.credentialMissing = true;
       }
@@ -426,9 +429,12 @@ export class AuthPrecedenceResolver {
 
   private async fetchOAuthCredential(
     context: OAuthResolutionContext,
+    readOAuthToken: ResolveAuthOptions['readOAuthToken'],
   ): Promise<ResolvedBearer | null> {
     const manager = this.oauthManager!;
     const metadata = this.buildOAuthRequestMetadata(context);
+    const bound = await readOAuthToken?.(metadata);
+    if (bound !== undefined) return this.projectOAuthCredential(bound);
     if (typeof manager.resolveToken === 'function') {
       const full = await manager.resolveToken(
         this.config.oauthProvider!,

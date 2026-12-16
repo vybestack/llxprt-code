@@ -55,7 +55,7 @@ import {
   createAdmittedMemberDispatchGuard,
   resolveAdmittedMemberDelegate,
 } from './loadBalancing/admittedMemberCredential.js';
-import { cloneForContextLimit } from './loadBalancing/contextLimitClone.js';
+import { compressForContextLimit } from './loadBalancing/contextLimitCompression.js';
 import {
   getRequestSignal,
   rethrowIfAborted,
@@ -66,13 +66,22 @@ import {
   type PromptEnvelopeProjection,
 } from './loadBalancing/promptEnvelopeProjection.js';
 import { hasTransportAttemptRemaining } from './transportAttemptBudget.js';
-import { isRequestCommitted } from './retryRequestContext.js';
+import {
+  observeRoutingRequest,
+  requireRoutingTrace,
+  withRoutingMember,
+} from './routingTrace.js';
+import {
+  findRequestRecordKey,
+  isRequestCommitted,
+} from './retryRequestContext.js';
+import { withMemberOAuthBinding } from './loadBalancing/memberOAuthBinding.js';
 import { requireTransportAttempt } from './loadBalancing/delegateAttempt.js';
 import { executeBackendAttempt } from './loadBalancing/backendAttemptExecutor.js';
 import {
   observeDelegateFailure,
+  readBackendSkipReasons,
   recordBackendFailure,
-  shouldSkipBackend,
   validateNotAllUnhealthy,
 } from './loadBalancing/backendRuntime.js';
 import {
@@ -94,7 +103,6 @@ import {
 } from './loadBalancing/subProfileHelpers.js';
 import type { TokenAccountingDiagnostics } from './loadBalancing/tokenAccountingDiagnostics.js';
 import { validateLoadBalancerConfig } from './loadBalancing/configValidation.js';
-import { FailoverState } from './loadBalancing/failoverState.js';
 import {
   type BackendMetrics,
   type CompressionCallback,
@@ -136,6 +144,11 @@ export class LoadBalancingProvider
   readonly name = 'load-balancer';
   readonly transportAttemptOwnership = 'provider' as const;
   private roundRobinIndex = 0;
+  /** Member each logical request selected, so a replay keeps its member. */
+  private readonly roundRobinSelections = new WeakMap<
+    object,
+    ResolvedSubProfile | LoadBalancerSubProfile
+  >();
   private readonly selectionRevision = Symbol('load-balancer-selection');
   private readonly assertAdmittedMemberDispatch: ReturnType<
     typeof createAdmittedMemberDispatchGuard
@@ -151,7 +164,6 @@ export class LoadBalancingProvider
   private circuitBreakerStates: Map<string, CircuitBreakerState> = new Map();
   private tpmBuckets: Map<number, Map<string, number>> = new Map();
   private backendMetrics: Map<string, BackendMetrics> = new Map();
-  private readonly failoverState = new FailoverState();
   private compressionCallback: CompressionCallback | null = null;
   private accountingSource: string | null = null;
   private lastEstimatedTokens: number | null = null;
@@ -214,6 +226,27 @@ export class LoadBalancingProvider
   }
 
   /**
+   * Round-robin advances once per logical request. An outer replay of the same
+   * request presents the same request record and keeps the member it chose, so
+   * a failure inside the member is never answered by silently rotating models.
+   */
+  private selectRoundRobinMember(
+    options: GenerateChatOptions,
+  ): ResolvedSubProfile | LoadBalancerSubProfile {
+    const requestKey = findRequestRecordKey(options);
+    const chosen =
+      requestKey === undefined
+        ? undefined
+        : this.roundRobinSelections.get(requestKey);
+    if (chosen !== undefined) return chosen;
+    const selected = this.selectNextSubProfile();
+    if (requestKey !== undefined) {
+      this.roundRobinSelections.set(requestKey, selected);
+    }
+    return selected;
+  }
+
+  /**
    * Project the NEXT sub-profile's prompt envelope as an estimate-only
    * value for tool-aware pre-send estimation (issue #3507). Peeks the
    * rotation without consuming selection state. Failover peeks are
@@ -234,7 +267,6 @@ export class LoadBalancingProvider
       config: this.config,
       providerManager: this.providerManager,
       bindDelegateProvider: (provider) => this.bindDelegateProvider(provider),
-      failoverState: this.failoverState,
       roundRobinIndex: this.roundRobinIndex,
       circuitBreaker: this.circuitBreaker,
       tpmTracker: this.tpmTracker,
@@ -300,52 +332,6 @@ export class LoadBalancingProvider
     return result;
   }
 
-  private async compressForContextLimit(
-    options: GenerateChatOptions,
-    subProfile: ResolvedSubProfile | LoadBalancerSubProfile,
-    result: EstimationResult,
-    contextLimit: number,
-    delegateProvider: IProvider,
-    selectedSubProfile: ResolvedSubProfile | LoadBalancerSubProfile,
-  ): Promise<GenerateChatOptions | undefined> {
-    if (this.compressionCallback === null) return undefined;
-    this.logger.debug(
-      () =>
-        `[LB:token-guard] Estimate ${result.tokens} exceeds limit ${contextLimit} for ${subProfile.name}, attempting compression`,
-    );
-    const clonedContents = cloneForContextLimit(
-      options.contents,
-      this.config.profileName,
-      subProfile.name,
-      result.tokens,
-      contextLimit,
-    );
-    let compressed: IContent[];
-    try {
-      compressed = await this.compressionCallback(clonedContents, {
-        estimatedTokens: result.tokens,
-        contextLimit,
-      });
-    } catch (error) {
-      throw new LoadBalancerCompressionCallbackError({
-        profileName: this.config.profileName,
-        subProfileName: subProfile.name,
-        cause: error instanceof Error ? error : new Error(String(error)),
-      });
-    }
-    const compressedOptions = { ...options, contents: compressed };
-    const compressedResult = await this.estimateForSubProfile(
-      subProfile,
-      compressedOptions,
-      delegateProvider,
-      selectedSubProfile,
-    );
-    if (compressedResult.tokens <= contextLimit) {
-      return optionsWithPromptProjection(compressedOptions, compressedResult);
-    }
-    return undefined;
-  }
-
   /**
    * Enforce the target context limit for a sub-profile, attempting compression
    * before throwing when the estimate exceeds the limit.
@@ -386,7 +372,13 @@ export class LoadBalancingProvider
         delegateProvider,
         authenticatedSubProfile,
       };
-    const compressed = await this.compressForContextLimit(
+    const compressed = await compressForContextLimit(
+      {
+        callback: this.compressionCallback,
+        logger: this.logger,
+        profileName: this.config.profileName,
+        estimate: (...args) => this.estimateForSubProfile(...args),
+      },
       targetOptions,
       authenticatedSubProfile,
       result,
@@ -427,45 +419,63 @@ export class LoadBalancingProvider
       options = normalizeLoadBalancerOptions(optionsOrContent);
     }
     this.resetTokenAccountingDiagnostics();
+    const failover = this.config.strategy === 'failover';
+    const trace = this.providerManager.beginRoutingTrace({
+      revisionOwner: this,
+      policy: this.config.strategy,
+      startReason: failover ? 'fresh-request' : 'round-robin-cursor',
+      memberCount: this.config.subProfiles.length,
+      options,
+    });
+    const traced = trace.admit(options);
+    yield* observeRoutingRequest(
+      trace,
+      failover
+        ? this.executeWithFailover(traced)
+        : this.executeRoundRobin(traced),
+    );
+  }
 
-    // Branch on strategy
-    if (this.config.strategy === 'failover') {
-      yield* this.executeWithFailover(options);
-      return;
-    }
-
-    // Phase 3 Step 1: Select next sub-profile using round-robin
-    const subProfile = this.selectNextSubProfile();
+  private async *executeRoundRobin(
+    options: GenerateChatOptions,
+  ): AsyncGenerator<IContent> {
+    const trace = requireRoutingTrace(options.metadata);
+    const subProfile = this.selectRoundRobinMember(options);
     this.logger.debug(
       () => `Selected sub-profile: ${subProfile.name} for request`,
     );
 
-    const preparedTarget = await this.enforceTokenLimitForTarget(
-      options,
-      subProfile,
-    );
-
-    this.incrementStats(subProfile.name);
-    const startTime = this.metricsCollector.recordRequestStart(subProfile.name);
-    const { delegateProvider } = preparedTarget;
-
-    this.logger.debug(
-      () =>
-        `Delegating to provider: ${delegateProvider.name} (sub-profile: ${subProfile.name})`,
-    );
-
-    const resolvedOptions = this.buildRoundRobinResolvedOptions(
-      preparedTarget.authenticatedSubProfile,
-      preparedTarget.options,
-      subProfile,
-    );
-    requireTransportAttempt(resolvedOptions);
-    await this.memberAuth.assertCurrent(
-      subProfile,
-      preparedTarget.authenticatedSubProfile,
-    );
-    this.assertAdmittedMemberDispatch(options, subProfile);
-
+    let preparedTarget: PreparedLoadBalancerTarget;
+    let resolvedOptions: GenerateChatOptions;
+    let startTime: number;
+    try {
+      preparedTarget = await this.enforceTokenLimitForTarget(
+        options,
+        subProfile,
+      );
+      this.incrementStats(subProfile.name);
+      startTime = this.metricsCollector.recordRequestStart(subProfile.name);
+      this.logger.debug(
+        () =>
+          `Delegating to provider: ${preparedTarget.delegateProvider.name} (sub-profile: ${subProfile.name})`,
+      );
+      resolvedOptions = this.buildRoundRobinResolvedOptions(
+        preparedTarget.authenticatedSubProfile,
+        preparedTarget.options,
+        subProfile,
+      );
+      requireTransportAttempt(resolvedOptions, preparedTarget.delegateProvider);
+      await this.memberAuth.assertCurrent(
+        subProfile,
+        preparedTarget.authenticatedSubProfile,
+      );
+      this.assertAdmittedMemberDispatch(options, subProfile);
+    } catch (error) {
+      trace
+        .memberOf(this.config.subProfiles, subProfile)
+        .setupFailed(error, options);
+      throw error;
+    }
     const { lifecycleObserver, attemptCtx } = this.startBackendAttempt(
       resolvedOptions,
       subProfile,
@@ -473,7 +483,7 @@ export class LoadBalancingProvider
     );
 
     yield* yieldWithBackendMetrics(
-      delegateProvider,
+      preparedTarget.delegateProvider,
       resolvedOptions,
       subProfile,
       startTime,
@@ -495,7 +505,7 @@ export class LoadBalancingProvider
       | ResolvedSubProfile
       | LoadBalancerSubProfile = subProfile,
   ): GenerateChatOptions {
-    return buildRoundRobinResolvedOptionsExternal(subProfile, options, {
+    const built = buildRoundRobinResolvedOptionsExternal(subProfile, options, {
       lbProfileEphemeralSettings: this.config.lbProfileEphemeralSettings,
       lbProfileModelParams: this.config.lbProfileModelParams,
       memberParameters: selectAdmittedMemberParameters(
@@ -508,6 +518,18 @@ export class LoadBalancingProvider
       getEffectiveContextLimit: () =>
         getTargetContextLimit(subProfile, this.getEffectiveContextLimit()),
     });
+    const bound = withMemberOAuthBinding(
+      built,
+      subProfile,
+      this.extractFailoverSettings(),
+      () => this.assertAdmittedMemberDispatch(options, selectedSubProfile),
+    );
+    return withRoutingMember(
+      bound,
+      options,
+      this.config.subProfiles,
+      selectedSubProfile,
+    );
   }
 
   private getMetricsHooks(): BackendMetricsHooks {
@@ -646,22 +668,6 @@ export class LoadBalancingProvider
   }
 
   /**
-   * Get current failover index (for testing/debugging)
-   * @plan PLAN-20251217issue902 - Sticky failover behavior
-   */
-  getCurrentFailoverIndex(): number {
-    return this.failoverState.getIndex();
-  }
-
-  /**
-   * Reset failover index to 0 (for testing)
-   * @plan PLAN-20251217issue902 - Sticky failover behavior
-   */
-  resetFailoverIndex(): void {
-    this.failoverState.reset();
-  }
-
-  /**
    * Extract failover settings from ephemeral settings
    * @plan PLAN-20251212issue488
    * @plan PLAN-20251212issue489 - Phase 1: Extended with advanced settings
@@ -693,8 +699,11 @@ export class LoadBalancingProvider
   private async *executeObservedFailover(
     options: GenerateChatOptions,
   ): AsyncGenerator<IContent> {
-    const { owner: requestOwner, startIndex } = this.failoverState.claim();
+    // Every logical request starts at the first member. A later success on
+    // another member never moves the starting point.
+    const startIndex = 0;
     const settings = this.extractFailoverSettings();
+    const trace = requireRoutingTrace(options.metadata);
     const errors: Array<{ profile: string; error: Error }> = [];
     const numProfiles = this.config.subProfiles.length;
     const contextLimitErrors: Array<{ profile: string; error: Error }> = [];
@@ -725,15 +734,18 @@ export class LoadBalancingProvider
       visitedCount++;
 
       // Skip unhealthy backends (circuit breaker + TPM checks)
-      if (
-        shouldSkipBackend(
-          subProfile.name,
-          settings.tpmThreshold,
-          (name) => this.circuitBreaker.isBackendHealthy(name),
-          (name, threshold) => this.tpmTracker.shouldSkipOnTPM(name, threshold),
-          this.logger,
-        )
-      ) {
+      const skipReasons = readBackendSkipReasons(
+        subProfile.name,
+        settings.tpmThreshold,
+        (name) => this.circuitBreaker.isBackendHealthy(name),
+        (name, threshold) => this.tpmTracker.shouldSkipOnTPM(name, threshold),
+        this.logger,
+      );
+      if (skipReasons.length > 0) {
+        const member = trace.memberOf(this.config.subProfiles, subProfile);
+        for (const reason of skipReasons) {
+          member.passOver(reason === 'unhealthy' ? 'health-skip' : 'tpm-skip');
+        }
         currentIndex = (currentIndex + 1) % numProfiles;
         continue;
       }
@@ -749,9 +761,6 @@ export class LoadBalancingProvider
         settings,
         errors,
         contextLimitErrors,
-        currentIndex,
-        numProfiles,
-        requestOwner,
       );
       if (succeeded) {
         return;
@@ -760,8 +769,6 @@ export class LoadBalancingProvider
       // Move to next backend (circular iteration)
       currentIndex = (currentIndex + 1) % numProfiles;
     }
-
-    this.failoverState.setIfOwner(requestOwner, 0);
 
     if (errors.length === 0 && contextLimitErrors.length > 0) {
       const aggregate = new LoadBalancerAllContextLimitsExceededError({
@@ -789,14 +796,13 @@ export class LoadBalancingProvider
     settings: FailoverSettings,
     errors: Array<{ profile: string; error: Error }>,
     contextLimitErrors: Array<{ profile: string; error: Error }>,
-    currentIndex: number,
-    numProfiles: number,
-    requestOwner: symbol,
   ): AsyncGenerator<IContent, boolean> {
     let attempts = 0;
     const maxAttempts = Math.max(1, settings.retryCount);
+    const trace = requireRoutingTrace(options.metadata);
     while (attempts < maxAttempts && hasTransportAttemptRemaining(options)) {
       attempts++;
+      const recordedBefore = trace.recordedCount();
       let startTime = 0;
       let requestStarted = false;
       const chunksYielded = { value: false };
@@ -816,29 +822,25 @@ export class LoadBalancingProvider
           chunksYielded,
           attempts - 1,
         );
-        this.failoverState.setIfOwner(requestOwner, currentIndex);
         return true;
       } catch (error) {
         rethrowIfAborted(error, options);
         observeDelegateFailure(options, error, this.logger);
+        if (trace.recordedCount() === recordedBefore) {
+          trace
+            .memberOf(this.config.subProfiles, subProfile)
+            .setupFailed(error, options);
+        }
         if (
           error instanceof LoadBalancerCompressionCallbackError ||
           error instanceof LoadBalancerContextLimitError
         ) {
           contextLimitErrors.push({ profile: subProfile.name, error });
-          return this.failoverState.advanceFrom(
-            requestOwner,
-            currentIndex,
-            numProfiles,
-          );
+          return false;
         }
         if (!requestStarted) {
           recordBackendFailure(errors, subProfile.name, error);
-          return this.failoverState.advanceFrom(
-            requestOwner,
-            currentIndex,
-            numProfiles,
-          );
+          return false;
         }
         const handled = this.handleFailoverError(
           error,
@@ -849,9 +851,6 @@ export class LoadBalancingProvider
           settings,
           errors,
           chunksYielded.value || isRequestCommitted(options),
-          currentIndex,
-          numProfiles,
-          requestOwner,
           hasTransportAttemptRemaining(options),
         );
         if (handled === 'immediate-throw') throw error;
@@ -953,9 +952,6 @@ export class LoadBalancingProvider
     settings: FailoverSettings,
     errors: Array<{ profile: string; error: Error }>,
     requestCommitted: boolean,
-    currentIndex: number,
-    numProfiles: number,
-    requestOwner: symbol,
     transportAttemptRemaining: boolean,
   ): 'immediate-throw' | 'break' | 'retry' {
     return handleFailoverErrorFn(
@@ -967,14 +963,10 @@ export class LoadBalancingProvider
       settings,
       errors,
       requestCommitted,
-      currentIndex,
-      numProfiles,
-      requestOwner,
       transportAttemptRemaining,
       {
         logger: this.logger,
         circuitBreaker: this.circuitBreaker,
-        failoverState: this.failoverState,
         recordFail: (name, st, err) => this.recordFail(name, st, err),
       },
     );

@@ -6,6 +6,10 @@
 
 import type { ProviderRetryOperations } from '@vybestack/llxprt-code-core/runtime/contracts/ProviderRetryOperations.js';
 import type { GenerateChatOptions, IProvider } from './IProvider.js';
+import {
+  readAdmittedOAuthBinding,
+  type BucketRequestRecovery,
+} from './auth/admittedOAuthBinding.js';
 import { createRuntimeInvocationContext } from '@vybestack/llxprt-code-core/runtime/RuntimeInvocationContext.js';
 import { ProviderRuntimeNormalizationError } from './errors.js';
 import { getBaseUrlFromProvider } from './baseUrlResolver.js';
@@ -17,7 +21,7 @@ export interface RuntimeNormalizerDeps {
   composeRetryOperations?: (
     providerName: string,
     profileId?: string,
-  ) => ProviderRetryOperations;
+  ) => ProviderRetryOperations & BucketRequestRecovery;
   admitRequest: (
     options: GenerateChatOptions,
     providerName: string,
@@ -192,10 +196,20 @@ function captureRecovery(
   admitted: GenerateChatOptions,
   providerName: string,
   metadata: Record<string, unknown>,
-): ProviderRetryOperations | undefined {
+): (ProviderRetryOperations & BucketRequestRecovery) | undefined {
+  // A router-admitted member owns its slot scope: the scope is the member, not
+  // the router's own profile that the route names.
+  const metadataProfile =
+    typeof metadata.profileId === 'string' ? metadata.profileId : undefined;
+  const invocationProfile = validString(
+    admitted.invocation?.ephemerals.currentProfile,
+  );
   const profile =
+    readAdmittedOAuthBinding(metadata)?.memberName ??
     admitted.modelParameters?.route?.profileName ??
-    (typeof metadata.profileId === 'string' ? metadata.profileId : undefined);
+    metadataProfile ??
+    invocationProfile;
+  if (profile !== undefined) metadata.profileId = profile;
   return deps.composeRetryOperations?.(providerName, profile);
 }
 

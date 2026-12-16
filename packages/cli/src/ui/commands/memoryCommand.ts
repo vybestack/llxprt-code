@@ -212,8 +212,8 @@ function createMemoryRefreshSubcommand(
     description: 'Refresh the memory from the source.',
     kind: CommandKind.BUILT_IN,
     autoExecute: true,
-    action: async (_invocation: unknown) => {
-      operations.addItem(
+    action: async ({ ui: { addItem } }) => {
+      addItem(
         {
           type: MessageType.INFO,
           text: 'Refreshing memory from source files...',
@@ -235,13 +235,10 @@ function createMemoryRefreshSubcommand(
             memoryContent.length > 0
               ? `Memory refreshed successfully. Loaded ${memoryContent.length} characters from ${fileCount} file(s).`
               : 'Memory refreshed successfully. No memory content found.';
-          operations.addItem(
-            { type: MessageType.INFO, text: successMessage },
-            Date.now(),
-          );
+          addItem({ type: MessageType.INFO, text: successMessage }, Date.now());
         }
       } catch (error) {
-        operations.addItem(
+        addItem(
           {
             type: MessageType.ERROR,
             text: `Error refreshing memory: ${getErrorMessage(error)}`,

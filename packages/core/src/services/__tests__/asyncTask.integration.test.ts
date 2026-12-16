@@ -485,7 +485,7 @@ describe('Async Task Integration', () => {
 
       // Simulate cancellation
       abortController.abort();
-      manager.cancelTask('cancel-test', 'Cancelled by user');
+      manager.cancelTask('cancel-test');
 
       const task = manager.getTask('cancel-test');
       expect(task?.status).toBe('cancelled');
@@ -493,6 +493,55 @@ describe('Async Task Integration', () => {
       // Should not count towards running limit
       expect(manager.getRunningTasks().length).toBe(0);
       expect(manager.canLaunchAsync().allowed).toBe(true);
+    });
+
+    /**
+     * @scenario Cancelled task still notifies the parent
+     * @given Auto-trigger subscribed and its startup check has passed
+     * @when A running task is cancelled after startup
+     * @then The cancellation is delivered as a completion notice (the
+     *       cancellation event listener wakes the trigger, not the startup
+     *       sweep), and a further scheduled check finds it acknowledged, so
+     *       it is never delivered twice
+     */
+    it('should deliver a cancelled task notification exactly once', async () => {
+      const deliveredMessages: string[] = [];
+      const triggerAgentTurn = async (message: string) => {
+        deliveredMessages.push(message);
+      };
+
+      const autoTrigger = new AsyncTaskAutoTrigger(
+        manager,
+        reminderService,
+        () => false,
+        triggerAgentTurn,
+      );
+      const unsubscribe = autoTrigger.subscribe();
+      unsubscribeFns.push(unsubscribe);
+
+      // Let the subscription's startup evaluation pass with nothing pending.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(deliveredMessages).toHaveLength(0);
+
+      manager.registerTask({
+        id: 'cancel-notify',
+        subagentName: 'test',
+        goalPrompt: 'test',
+        abortController: new AbortController(),
+      });
+      manager.cancelTask('cancel-notify');
+
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      expect(deliveredMessages).toHaveLength(1);
+      expect(deliveredMessages[0]).toContain('cancel-notify');
+      expect(deliveredMessages[0]).toContain('cancelled');
+      expect(manager.getTask('cancel-notify')?.notifiedAt).toBeDefined();
+
+      // Acknowledged: another scheduled check must not redeliver it.
+      unsubscribe.schedule();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(deliveredMessages).toHaveLength(1);
     });
   });
 

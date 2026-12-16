@@ -66,10 +66,11 @@ export interface ExtendedLoadBalancerStats extends LoadBalancerStats {
  * without secret material. Request-time identity scoping uses the delegate's
  * metadata.profileId, not this field.
  */
-export interface ProfileAuthIntent {
-  type: 'oauth' | 'apikey';
-  buckets?: readonly string[];
-}
+export type ProfileAuthIntent =
+  | { type: 'apikey'; buckets?: readonly string[]; bucketSelector?: never }
+  | { type: 'oauth'; buckets?: readonly string[]; bucketSelector?: never }
+  /** Every credential the member's own provider has stored; excludes a list. */
+  | { type: 'oauth'; buckets?: never; bucketSelector: 'all' };
 
 export interface ResolvedSubProfile {
   name: string;

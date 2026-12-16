@@ -57,7 +57,7 @@ export interface ISecureStore {
   get(key: string): Promise<string | null>;
   set(key: string, value: string): Promise<void>;
   delete(key: string): Promise<boolean>;
-  list(): Promise<string[]>;
+  list(options?: { readonly strict?: boolean }): Promise<string[]>;
   has(key: string): Promise<boolean>;
 }
 

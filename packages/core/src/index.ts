@@ -648,6 +648,24 @@ export type {
   RuntimeGenerateChatOptions,
   RuntimeProviderTool,
   RuntimeProviderToolset,
+  RoutingAttemptSnapshot,
+  RoutingFailure,
+  RoutingOutcome,
+  RoutingPhase,
+  RoutingPolicy,
+  RoutingRequestSnapshot,
+  RoutingResult,
+  RoutingStartReason,
+} from './runtime/contracts/index.js';
+export {
+  ROUTING_ATTEMPT_LIMIT,
+  ROUTING_FAILURES,
+  ROUTING_OUTCOMES,
+  ROUTING_PHASES,
+  ROUTING_POLICIES,
+  ROUTING_REQUEST_HISTORY_LIMIT,
+  ROUTING_RESULTS,
+  ROUTING_START_REASONS,
 } from './runtime/contracts/index.js';
 
 // Export emoji filter system

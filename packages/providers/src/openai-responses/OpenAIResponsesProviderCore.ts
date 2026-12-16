@@ -44,6 +44,10 @@ import {
 export { toOpenAIResponsesWireEffort } from '../openai/openaiModelPolicy.js';
 
 export class OpenAIResponsesProvider extends OpenAIResponsesProviderBase {
+  get transportAttemptOwnership(): 'physical' | undefined {
+    return this.isCodexMode() ? 'physical' : undefined;
+  }
+
   private readonly getUnallowedModelParameters: UnallowedModelParametersResolver;
   // Codex (codex-rs/core/src/responses_retry.rs) only switches to a sticky HTTP
   // fallback after exhausting its WebSocket stream-retry budget (default

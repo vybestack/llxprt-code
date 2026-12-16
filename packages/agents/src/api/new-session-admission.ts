@@ -38,8 +38,13 @@ export function createNewSessionAdmission(
         tasks.getPendingNotifications().length > 0 ||
         shell.getPendingNotifications().length > 0
       )
+        // Waiting alone is not enough after ESC: an acknowledged cancellation
+        // suppresses queue draining (issue #2882), so the queued notice turn
+        // never starts. Name the action that releases it (issue #3169
+        // resume path). A failed delivery stays latched until the task or
+        // shell owner is replaced, which only a CLI restart does.
         blockers.push(
-          'completion notices (wait for delivery; if delivery failed, resume the session or restart the CLI)',
+          'completion notices (send the queued notice or submit a new prompt to resume delivery; if a delivery failed, restart the CLI to clear it)',
         );
       if (tools.hasPendingClientWork())
         blockers.push('client tools (finish or cancel pending client work)');

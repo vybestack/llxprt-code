@@ -80,12 +80,12 @@ function makeOptions(): GenerateChatOptions {
   };
 }
 
-async function* generateMixedRateLimitAndBadRequest(
+async function* generateMixedRateLimitAndForbidden(
   attempt: number,
 ): AsyncGenerator<IContent> {
   if (attempt === 1) throw statusError('rate limited', 429);
   yield* [];
-  throw statusError('bad request', 400);
+  throw statusError('forbidden', 403);
 }
 
 async function* generateMixedRateLimitAndUnauthorized(
@@ -96,12 +96,12 @@ async function* generateMixedRateLimitAndUnauthorized(
   throw statusError('unauthorized', 401);
 }
 
-async function* generateMixedNetworkAndBadRequest(
+async function* generateMixedNetworkAndForbidden(
   attempt: number,
 ): AsyncGenerator<IContent> {
   if (attempt === 1) throw new Error('socket hang up');
   yield* [];
-  throw statusError('bad request', 400);
+  throw statusError('forbidden', 403);
 }
 
 async function* generateMixedThreeBackendFailures(
@@ -316,19 +316,44 @@ describe('LoadBalancingProvider - Failover aggregate retryability (issue #2450)'
     expect(counter.value).toBe(3);
   });
 
-  it('classifies a mixed (429 + 400) aggregate as RETRYABLE (issue #2712)', async () => {
+  it('classifies a mixed (429 + 403) aggregate as RETRYABLE (issue #2712)', async () => {
     const { error, counter } = await captureFailoverError(
-      generateMixedRateLimitAndBadRequest,
+      generateMixedRateLimitAndForbidden,
       'glm-mixed',
     );
 
     // Only ONE backend failed transiently; the other two failed permanently
-    // (400). Because the load balancer re-attempts the rotation, the single
+    // (403). Because the load balancer re-attempts the rotation, the single
     // transient backend may recover on the next pass, so the aggregate is
     // retryable (issue #2712).
     expect(error.isRetryable).toBe(true);
     expect(isRetryableError(error)).toBe(true);
     expect(counter.value).toBe(3);
+  });
+
+  it('ends the request at the first backend that rejects the input as invalid, without trying the others', async () => {
+    const { provider, counter } = makeFakeProvider(async function* () {
+      throw statusError('bad request', 400);
+      yield undefined as unknown as IContent;
+    });
+    providerManager.registerProvider(provider);
+    const lb = new LoadBalancingProvider(
+      makeFailoverConfig('glm-invalid-input'),
+      providerManager,
+    );
+
+    let thrown: unknown;
+    try {
+      for await (const _chunk of lb.generateChatCompletion(makeOptions())) {
+        // consume
+      }
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toMatchObject({ message: 'bad request', status: 400 });
+    expect(thrown).not.toBeInstanceOf(LoadBalancerFailoverError);
+    expect(counter.value).toBe(1);
   });
 
   it('classifies a mixed (429 + 401 auth) aggregate as RETRYABLE (issue #2712)', async () => {
@@ -405,15 +430,15 @@ describe('LoadBalancingProvider - Failover aggregate retryability (issue #2450)'
   /**
    * Regression guard (issue #2712): a MIXED aggregate where one backend fails
    * transiently at the NETWORK layer (e.g. "socket hang up") and others fail
-   * permanently (HTTP 400). Because the load balancer re-attempts the
+   * permanently (HTTP 403). Because the load balancer re-attempts the
    * rotation, the transient backend may recover, so the aggregate is
    * retryable. The flattened message still contains the transient phrase;
    * the authoritative decision comes from the aggregate's `isRetryable`
    * marker (PRIORITY 0 in core's isRetryableError), not from message scanning.
    */
-  it('classifies a mixed (network-transient + 400) aggregate as RETRYABLE (issue #2712) despite the transient phrase leaking into the message', async () => {
+  it('classifies a mixed (network-transient + 403) aggregate as RETRYABLE (issue #2712) despite the transient phrase leaking into the message', async () => {
     const { error, counter } = await captureFailoverError(
-      generateMixedNetworkAndBadRequest,
+      generateMixedNetworkAndForbidden,
       'glm-mixed-network-transient',
     );
 

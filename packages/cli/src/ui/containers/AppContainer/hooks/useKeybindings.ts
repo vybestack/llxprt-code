@@ -18,6 +18,7 @@ import { MessageType } from '../../../types.js';
 import type { IdeContext } from '@vybestack/llxprt-code-core';
 import { ShellExecutionService } from '@vybestack/llxprt-code-core';
 import { DebugLogger } from '@vybestack/llxprt-code-telemetry';
+import type { TranscriptViewMode } from '../../../stores/terminal/terminalStore.js';
 
 const debug = new DebugLogger('llxprt:ui:keybindings');
 
@@ -53,6 +54,8 @@ export interface DisplayKeybindingDeps {
   setIsQueuedMessagesPanelCollapsed: (v: boolean) => void;
   constrainHeight: boolean;
   setConstrainHeight: (v: boolean) => void;
+  transcriptViewMode: TranscriptViewMode;
+  toggleTranscriptViewMode: () => void;
   refreshStatic: () => void;
   addItem: (item: { type: MessageType; text: string }, ts: number) => number;
   handleSlashCommand: (cmd: string) => Promise<unknown>;
@@ -156,6 +159,7 @@ function handleDisplayKeys(
   display: DisplayKeybindingDeps,
   mcp: McpDeps,
   enteringConstrainHeightMode: boolean,
+  useAlternateBuffer: boolean,
 ): void {
   if (keyMatchers[Command.SHOW_ERROR_DETAILS](key)) {
     display.setShowErrorDetails(!display.showErrorDetails);
@@ -202,6 +206,11 @@ function handleDisplayKeys(
     display.setIsQueuedMessagesPanelCollapsed(
       !display.isQueuedMessagesPanelCollapsed,
     );
+    return;
+  }
+
+  if (useAlternateBuffer && keyMatchers[Command.TOGGLE_TRANSCRIPT_VIEW](key)) {
+    display.toggleTranscriptViewMode();
     return;
   }
 
@@ -293,7 +302,13 @@ export function useKeybindings(params: UseKeybindingsParams): void {
     }
 
     // Priority 3: Display toggles
-    handleDisplayKeys(key, display, mcp, enteringConstrainHeightMode);
+    handleDisplayKeys(
+      key,
+      display,
+      mcp,
+      enteringConstrainHeightMode,
+      copyMode.useAlternateBuffer,
+    );
 
     // Priority 4: IDE and shell keys
     handleIdeAndShellKeys(key, ideContext, shell);

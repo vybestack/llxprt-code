@@ -1,0 +1,3 @@
+{"chunks":[{"speaker":"ai","blocks":[{"type":"tool_call","id":"read-readme-tab1","name":"read_file","parameters":{"file_path":"{{CWD}}/README.md"}},{"type":"tool_call","id":"read-package-tab2","name":"read_file","parameters":{"file_path":"{{CWD}}/package.json"}}]}]}
+{"chunks":[{"speaker":"ai","blocks":[{"type":"text","text":"LLXPRT4156_TEXT_FINAL"}],"metadata":{"usage":{"promptTokens":1,"completionTokens":1,"totalTokens":2},"finishReason":"stop","stopReason":"stop"}}]}
+{"chunks":[{"speaker":"ai","blocks":[{"type":"text","text":"LLXPRT4156_TEXT_FINAL"}],"metadata":{"usage":{"promptTokens":1,"completionTokens":1,"totalTokens":2},"finishReason":"stop","stopReason":"stop"}}]}

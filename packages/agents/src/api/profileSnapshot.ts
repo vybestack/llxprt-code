@@ -271,6 +271,7 @@ export interface RuntimeDiagnosticsSnapshot {
 type ProfileAuthConfig = {
   type?: string;
   buckets?: string[];
+  bucketSelector?: 'all';
 };
 
 function getProfileAuthConfig(profile: Profile): ProfileAuthConfig | undefined {
@@ -315,6 +316,9 @@ function clearProfileFailoverOnBucketChanges(
   profile: Profile,
 ): void {
   const authConfig = getProfileAuthConfig(profile);
+  if (authConfig?.type === 'oauth' && authConfig.bucketSelector === 'all') {
+    return;
+  }
   const newBuckets = getOAuthBuckets(authConfig);
   const existingBuckets = oauthManager.readFailoverBuckets(profile.provider);
   const bucketsChanged = hasBucketSetChanged(existingBuckets, newBuckets);
@@ -378,31 +382,16 @@ async function loadSubProfileOrNull(
 }
 
 async function wireLoadBalancerSubProfile(
-  oauthManager: OAuthManager,
   work: ProfileOAuthWork,
   subProfileName: string,
   subProfile: Profile,
-  existingBuckets: string[],
   signal: AbortSignal,
-): Promise<boolean> {
-  const subProfileAuth = getProfileAuthConfig(subProfile);
-  if (!hasMultiBucketOAuth(subProfileAuth)) {
-    return false;
+): Promise<void> {
+  const subNewBuckets = getOAuthBuckets(getProfileAuthConfig(subProfile));
+  if (subNewBuckets.length <= 1) {
+    return;
   }
-
-  const subNewBuckets = getOAuthBuckets(subProfileAuth);
   const subBucketCount = subNewBuckets.length;
-  const subBucketsChanged = hasBucketSetChanged(existingBuckets, subNewBuckets);
-
-  if (subBucketsChanged) {
-    logger().debug(
-      () =>
-        `[issue1467] Sub-profile '${subProfileName}' buckets changed for ${subProfile.provider}: ` +
-        `[${existingBuckets.join(', ')}] → [${subNewBuckets.join(', ')}]. ` +
-        'Clearing session bucket.',
-    );
-    oauthManager.clearSessionBucket(subProfile.provider);
-  }
 
   await work.getToken({
     providerName: subProfile.provider,
@@ -414,12 +403,9 @@ async function wireLoadBalancerSubProfile(
     () =>
       `[issue1250] Proactively wired failover handler for sub-profile '${subProfileName}' (${subProfile.provider}) with ${subBucketCount} buckets`,
   );
-
-  return subBucketsChanged;
 }
 
 async function prepareLoadBalancerFailover(
-  oauthManager: OAuthManager,
   work: ProfileOAuthWork,
   profile: LoadBalancerProfile,
   manager: Pick<ProfileManager, 'loadProfile'>,
@@ -433,7 +419,6 @@ async function prepareLoadBalancerFailover(
       `[issue1250] LoadBalancer profile detected with ${subProfileNames.length} sub-profile(s)`,
   );
 
-  const existingBuckets = oauthManager.readFailoverBuckets(profile.provider);
   const subProfiles: Array<{ name: string; profile: Profile }> = [];
   for (const name of subProfileNames) {
     const subProfile = await loadSubProfileOrNull(name, manager);
@@ -443,20 +428,13 @@ async function prepareLoadBalancerFailover(
     const results = await Promise.allSettled(
       subProfiles.map((subProfile) =>
         wireLoadBalancerSubProfile(
-          oauthManager,
           work,
           subProfile.name,
           subProfile.profile,
-          existingBuckets,
           signal,
         ),
       ),
     );
-    const shouldClearHandler = results.some(
-      (result) => result.status === 'fulfilled' && result.value,
-    );
-    if (shouldClearHandler && !signal.aborted)
-      oauthManager.clearRetryHandlers();
     const failures = results.flatMap((result) =>
       result.status === 'rejected' ? [result.reason] : [],
     );
@@ -537,13 +515,7 @@ export async function finishProfileApplication(
     : () => {};
   const commitLoadBalancerFailover =
     oauthManager !== null && work && isLoadBalancerProfile(profile)
-      ? await prepareLoadBalancerFailover(
-          oauthManager,
-          work,
-          profile,
-          profileManager,
-          signal,
-        )
+      ? await prepareLoadBalancerFailover(work, profile, profileManager, signal)
       : () => {};
   setCurrentProfileName(settingsService, options.profileName);
   const result = buildProfileLoadResult(options.profileName, applicationResult);
@@ -553,7 +525,9 @@ export async function finishProfileApplication(
     commit: async () => {
       commitRenewals();
       if (oauthManager !== null && work) {
-        clearProfileFailoverOnBucketChanges(oauthManager, profile);
+        if (!isLoadBalancerProfile(profile)) {
+          clearProfileFailoverOnBucketChanges(oauthManager, profile);
+        }
         const results = await Promise.allSettled([
           wireStandardProfileFailover(
             work,

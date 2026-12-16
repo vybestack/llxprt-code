@@ -55,15 +55,7 @@ export function buildLockUnlockSchemaEntries(
               kind: 'literal',
               value: '--force',
               description:
-                'Force-remove unverifiable/legacy locks (requires ack)',
-              next: [
-                {
-                  kind: 'literal',
-                  value: '--i-have-stopped-all-processes',
-                  description:
-                    'Acknowledge all LLxprt processes sharing the path are stopped',
-                },
-              ],
+                'Remove this auth lock even if its owner is live (bucket required)',
             },
           ],
         },
@@ -71,6 +63,9 @@ export function buildLockUnlockSchemaEntries(
     },
   ];
 }
+
+const FORCE_WARNING =
+  'Force interrupts lock ownership. It does not cancel a browser or restore quota.';
 
 function bucketSuffix(bucket: string): string {
   return bucket === 'default' ? '' : bucket;
@@ -119,13 +114,10 @@ export function formatLockStatus(status: AuthLockStatus): string {
     lines.push(
       `\n  → Recover with: /auth ${status.provider} unlock ${bucketLabel}`.trimEnd(),
     );
-  } else if (
-    status.classification === 'legacy' ||
-    status.classification === 'malformed' ||
-    status.liveness.status === 'unverifiable'
-  ) {
+  } else if (status.liveness.status !== 'live') {
     lines.push(
-      `\n  → Force-remove with: /auth ${status.provider} unlock ${bucketLabel} --force --i-have-stopped-all-processes`.trimEnd(),
+      `\n  → Force-remove with: /auth ${status.provider} unlock ${status.bucket} --force`,
+      `  ${FORCE_WARNING}`,
     );
   }
 
@@ -146,14 +138,6 @@ export function formatRecoveryResult(
   if (result.recovered) {
     return (
       `${action} succeeded for ${result.provider}${bucketLabel}: ${result.reason}` +
-      cleanupWarning
-    );
-  }
-
-  if (isForce && result.reason.includes('acknowledge')) {
-    return (
-      `${action} not performed for ${result.provider}${bucketLabel}.\n` +
-      `  ${result.reason}` +
       cleanupWarning
     );
   }
@@ -213,26 +197,56 @@ export async function handleLockCommand(
   }
 }
 
+type UnlockTarget =
+  | { readonly error: string }
+  | {
+      readonly bucket: string;
+      readonly force: boolean;
+      readonly deprecatedFlag: boolean;
+    };
+
+function parseUnlockTarget(parts: string[]): UnlockTarget {
+  const flags = parts.filter((part) => part.startsWith('--'));
+  const buckets = parts.filter((part) => !part.startsWith('--'));
+  const force = flags.includes('--force');
+  const deprecatedFlag = flags.includes('--i-have-stopped-all-processes');
+  const unknown = flags.find(
+    (flag) => flag !== '--force' && flag !== '--i-have-stopped-all-processes',
+  );
+  if (unknown !== undefined)
+    return { error: `Unknown unlock flag: ${unknown}` };
+  if (new Set(flags).size !== flags.length)
+    return { error: 'Duplicate unlock flag' };
+  if (deprecatedFlag && !force)
+    return {
+      error: '--i-have-stopped-all-processes is valid only with --force',
+    };
+  if (buckets.length > 1)
+    return { error: 'Unlock accepts one bucket argument' };
+  if (force && buckets.length === 0)
+    return {
+      error:
+        '--force requires an explicit bucket (use default for the default bucket)',
+    };
+  const bucket = buckets[0] ?? 'default';
+  if (!/^[a-zA-Z0-9._@-]{1,64}$/.test(bucket))
+    return { error: 'Invalid auth bucket name' };
+  return { bucket, force, deprecatedFlag };
+}
+
 export async function handleUnlockCommand(
   oauthManager: OAuthLockControl,
   provider: string,
   unlockParts: string[],
 ): Promise<MessageActionReturn> {
-  const hasForce = unlockParts.includes('--force');
-  const hasAck = unlockParts.includes('--i-have-stopped-all-processes');
-  const positionalArgs = unlockParts.filter((p) => !p.startsWith('--'));
-  const bucket = positionalArgs[0] ?? 'default';
-
-  if (hasAck && !hasForce) {
-    return {
-      type: 'message',
-      messageType: 'error',
-      content: '--i-have-stopped-all-processes is valid only with --force',
-    };
+  const target = parseUnlockTarget(unlockParts);
+  if ('error' in target) {
+    return { type: 'message', messageType: 'error', content: target.error };
   }
+  const { bucket, force, deprecatedFlag } = target;
 
   try {
-    if (hasForce) {
+    if (force) {
       if (typeof oauthManager.forceRecoverAuthLock !== 'function') {
         return {
           type: 'message',
@@ -240,9 +254,7 @@ export async function handleUnlockCommand(
           content: `Force recovery is not supported for ${provider}'s token store`,
         };
       }
-      const result = await oauthManager.forceRecoverAuthLock(provider, bucket, {
-        acknowledgeAllStopped: hasAck,
-      });
+      const result = await oauthManager.forceRecoverAuthLock(provider, bucket);
       if (result === null) {
         return {
           type: 'message',
@@ -253,7 +265,7 @@ export async function handleUnlockCommand(
       return {
         type: 'message',
         messageType: 'info',
-        content: formatRecoveryResult(result, true),
+        content: `${formatRecoveryResult(result, true)}\n${FORCE_WARNING}${deprecatedFlag ? ' The --i-have-stopped-all-processes flag is deprecated and can be omitted.' : ''}`,
       };
     }
 
