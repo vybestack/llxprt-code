@@ -32,13 +32,17 @@ export function getBackendSkipReasons(
   return [];
 }
 
-export function shouldSkipBackend(
+/**
+ * Why a member is passed over before any send: an open circuit, a TPM reading
+ * under the threshold, or both. Empty when the member is eligible.
+ */
+export function readBackendSkipReasons(
   profileName: string,
   tpmThreshold: number | undefined,
   isHealthy: (name: string) => boolean,
   shouldSkipOnTPM: (name: string, threshold: number | undefined) => boolean,
   logger: DebugLogger,
-): boolean {
+): BackendSkipReason[] {
   const reasons = getBackendSkipReasons(
     profileName,
     tpmThreshold,
@@ -52,7 +56,7 @@ export function shouldSkipBackend(
         : `[LB:failover] Skipping backend: ${profileName} (TPM below threshold)`,
     );
   }
-  return reasons.length > 0;
+  return reasons;
 }
 
 export function validateNotAllUnhealthy(

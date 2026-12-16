@@ -127,8 +127,9 @@ describe('KeyringTokenStore dead-owner lock recovery (issue #2819)', () => {
       const acquired = await store.acquireAuthLock('codex', {
         waitMs: 1000,
       });
-      expect(acquired).toBe(true);
-      await store.releaseAuthLock('codex');
+      if (acquired === false) throw new Error('Expected auth lease');
+      await acquired.release();
+      await expect(fs.stat(lockFile)).rejects.toMatchObject({ code: 'ENOENT' });
     });
 
     it('recovers a per-bucket auth lock with a dead owner', async () => {
@@ -147,8 +148,9 @@ describe('KeyringTokenStore dead-owner lock recovery (issue #2819)', () => {
         waitMs: 1000,
         bucket: 'work',
       });
-      expect(acquired).toBe(true);
-      await store.releaseAuthLock('codex', 'work');
+      if (acquired === false) throw new Error('Expected auth lease');
+      await acquired.release();
+      await expect(fs.stat(lockFile)).rejects.toMatchObject({ code: 'ENOENT' });
     });
   });
 
@@ -332,11 +334,11 @@ describe('KeyringTokenStore dead-owner lock recovery (issue #2819)', () => {
         store.acquireAuthLock('codex', { waitMs: 1000 }),
         store.acquireAuthLock('codex', { waitMs: 1000, bucket: 'work' }),
       ]);
-      expect(defaultResult).toBe(true);
-      expect(workResult).toBe(true);
-
-      await store.releaseAuthLock('codex');
-      await store.releaseAuthLock('codex', 'work');
+      if (defaultResult === false || workResult === false)
+        throw new Error('Expected both auth leases');
+      await defaultResult.release();
+      await workResult.release();
+      expect(await fs.readdir(lockDir)).toStrictEqual([]);
     });
   });
 

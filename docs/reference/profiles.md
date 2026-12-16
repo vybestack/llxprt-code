@@ -123,12 +123,15 @@ The optional `auth` block configures OAuth bucket authentication. This is set up
 }
 ```
 
-| Field          | Type                    | Description                                                                                                                                                              |
-| -------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `auth.type`    | `"oauth"` or `"apikey"` | Authentication method. `"oauth"` uses OAuth tokens from the keyring. `"apikey"` uses an API key.                                                                         |
-| `auth.buckets` | string[]                | OAuth bucket names, tried in order. Each bucket is a separate OAuth credential stored in the keyring. Failover happens automatically when a bucket's quota is exhausted. |
+| Field                 | Type                    | Description                                                                                                      |
+| --------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `auth.type`           | `"oauth"` or `"apikey"` | Authentication method. `"oauth"` uses OAuth tokens from the keyring. `"apikey"` uses an API key.                 |
+| `auth.buckets`        | string[]                | OAuth bucket names, tried in their configured order. Mutually exclusive with `auth.bucketSelector`.              |
+| `auth.bucketSelector` | `"all"`                 | Opts in to selecting all buckets discovered for this profile's provider. Mutually exclusive with `auth.buckets`. |
 
-When `type` is `"oauth"`, LLxprt tries each bucket in order until one succeeds. This is useful for providers like Anthropic where you might have multiple accounts or token pools.
+The CLI spelling for the provider-scoped selector is `/profile save model <name> {all}`. The brace-delimited token must be the only bucket argument; a literal bucket named `all` remains an ordinary value in `auth.buckets`. The selector is persisted as `auth: { type: 'oauth', bucketSelector: 'all' }`. At each request LLxprt lists the credentials stored for the profile's own provider, visits `default` first when it exists and the rest in plain character-code order, and never opens a browser login or invents `default` when the list is empty or cannot be read.
+
+When `type` is `"oauth"` and a bucket list or `{all}` applies, LLxprt starts each request at the bucket that last completed a request in this session (the first bucket in a new session), tries every bucket at most once, and moves to the next one on quota, payment, repeated rate-limit or unrecoverable auth errors. The remembered bucket is held in memory only. See [Profiles](../cli/profiles.md#multi-bucket-failover) for the exact rules.
 
 A successful explicitly named `/auth <provider> login <bucket>` makes that bucket the active in-memory selection when the active profile uses the same provider and does not define `auth.buckets` (or defines an empty `auth.buckets: []`, which is treated as unbucketed). The selection is scoped to that profile and lasts only for the current process; LLxprt does not modify or save the profile. An explicit nonempty `auth.buckets` list always keeps its configured order and precedence.
 

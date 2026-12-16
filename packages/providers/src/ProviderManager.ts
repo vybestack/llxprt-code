@@ -14,6 +14,9 @@ import type { SessionSettingsOwner } from '@vybestack/llxprt-code-core/session/s
 
 import { bindProviderMediaAndFiles } from '@vybestack/llxprt-code-core/runtime/bindProviderMediaAndFiles.js';
 import { BaseProvider } from './BaseProvider.js';
+import { LoadBalancingProvider } from './LoadBalancingProvider.js';
+import { routeOAuthSelectionScopes } from './loadBalancing/memberOAuthBinding.js';
+import type { OAuthManager } from './auth/oauth-manager.js';
 import type { ProviderFileLifecycle } from './providerFilePolicy.js';
 import { type IProvider, type GenerateChatOptions } from './IProvider.js';
 import { type IProviderManager } from './IProviderManager.js';
@@ -38,6 +41,9 @@ import type {
 } from '@vybestack/llxprt-code-core/runtime/providerRuntimeContext.js';
 import type { RuntimeTokenizerFactory } from '@vybestack/llxprt-code-core/runtime/contracts/RuntimeTokenizerFactory.js';
 import { MissingProviderRuntimeError } from './errors.js';
+import { routingTraceStoreFor } from './routingTrace.js';
+import type { RuntimeProviderManager } from '@vybestack/llxprt-code-core';
+import type { RoutingRequestSnapshot } from '@vybestack/llxprt-code-core/runtime/contracts/index.js';
 import { DebugLogger } from '@vybestack/llxprt-code-core/debug/DebugLogger.js';
 import {
   TokenUsageTracker,
@@ -61,6 +67,17 @@ function asSettingsService(
   return settingsService as SettingsService;
 }
 
+function unwrapProvider(
+  provider: IProvider | undefined,
+): IProvider | undefined {
+  while (
+    provider instanceof LoggingProviderWrapper ||
+    provider instanceof RetryOrchestrator
+  )
+    provider = provider.wrappedProvider;
+  return provider;
+}
+
 /**
  * Check whether a settings value is effectively absent (null, undefined, empty,
  * false, 0, or NaN).
@@ -74,20 +91,41 @@ function isBlankValue(value: unknown): boolean {
 }
 
 import type { ProviderRetryOperations } from '@vybestack/llxprt-code-core/runtime/contracts/ProviderRetryOperations.js';
+import {
+  ADMITTED_OAUTH_BINDING_KEY,
+  issueAdmittedOAuthBinding,
+  readAdmittedOAuthBinding,
+  type BucketRequestRecovery,
+} from './auth/admittedOAuthBinding.js';
 
 export class ProviderManager implements IProviderManager {
   private retryOperationsFactory?: (
     providerName: string,
     profileId?: string,
-  ) => ProviderRetryOperations;
+  ) => ProviderRetryOperations & BucketRequestRecovery;
 
   setRetryOperationsFactory(
     factory: (
       providerName: string,
       profileId?: string,
-    ) => ProviderRetryOperations,
+    ) => ProviderRetryOperations & BucketRequestRecovery,
   ): void {
     this.retryOperationsFactory = factory;
+  }
+
+  bindOAuthRetryOperations(oauth: OAuthManager): void {
+    this.setRetryOperationsFactory((name, profileId) =>
+      oauth.composeRetryOperations(name, profileId ? { profileId } : undefined),
+    );
+    oauth.bindActiveRouteScopes((providerName) => {
+      const active = unwrapProvider(this.getActiveProvider());
+      return active instanceof LoadBalancingProvider
+        ? routeOAuthSelectionScopes(
+            active.getLoadBalancerConfig().subProfiles,
+            providerName,
+          )
+        : undefined;
+    });
   }
 
   private providers: Map<string, IProvider>;
@@ -225,13 +263,8 @@ export class ProviderManager implements IProviderManager {
         ].includes(key)
       )
         return;
-      let provider = this.getActiveProvider();
+      const provider = unwrapProvider(this.getActiveProvider());
       if (provider === undefined) return;
-      while (
-        provider instanceof LoggingProviderWrapper ||
-        provider instanceof RetryOrchestrator
-      )
-        provider = provider.wrappedProvider;
       if (
         'clearClientCache' in provider &&
         typeof provider.clearClientCache === 'function'
@@ -348,7 +381,11 @@ export class ProviderManager implements IProviderManager {
       let finalProvider: IProvider = baseProvider;
 
       // First wrap with RetryOrchestrator
-      finalProvider = new RetryOrchestrator(finalProvider);
+      finalProvider = new RetryOrchestrator(
+        finalProvider,
+        undefined,
+        routingTraceStoreFor(this),
+      );
 
       // Then wrap with LoggingProviderWrapper if config is available
       if (this.config) {
@@ -467,6 +504,65 @@ export class ProviderManager implements IProviderManager {
    *
    * Normalize runtime inputs per call - no stored settings/config fallbacks.
    */
+  private appliedOAuthProfile?: NonNullable<
+    Parameters<NonNullable<RuntimeProviderManager['setAppliedOAuthProfile']>>[0]
+  >;
+
+  setAppliedOAuthProfile(profile: typeof this.appliedOAuthProfile): void {
+    this.appliedOAuthProfile =
+      profile === undefined
+        ? undefined
+        : {
+            ...profile,
+            selector:
+              profile.selector === 'all'
+                ? 'all'
+                : Object.freeze([...profile.selector]),
+          };
+  }
+
+  private bindAppliedOAuth(
+    options: GenerateChatOptions,
+    providerName: string,
+  ): GenerateChatOptions {
+    const profile = this.appliedOAuthProfile;
+    if (
+      profile === undefined ||
+      profile.providerName !== providerName ||
+      profile.profileName !== this.settingsService.getCurrentProfileName()
+    )
+      return options;
+    if (
+      options.metadata?.loadBalancerDelegate === true ||
+      readAdmittedOAuthBinding(options.metadata) !== undefined
+    )
+      return options;
+    const binding = issueAdmittedOAuthBinding({
+      providerName,
+      memberName: profile.profileName ?? '',
+      revision: profile,
+      selector:
+        profile.selector === 'all'
+          ? { kind: 'all' }
+          : { kind: 'ordered', slots: profile.selector },
+      sameSlotAttempts: 2,
+      retryDelayMs: 0,
+      assertCurrent: () => {
+        if (this.appliedOAuthProfile !== profile)
+          throw new Error('Applied OAuth profile changed during request');
+      },
+    });
+    return {
+      ...options,
+      metadata: {
+        ...options.metadata,
+        [ADMITTED_OAUTH_BINDING_KEY]: binding,
+        authIntent: 'oauth',
+        profileId: binding.memberName,
+      },
+    };
+  }
+
   normalizeRuntimeInputs(
     rawOptions: GenerateChatOptions,
     providerName?: string,
@@ -480,7 +576,7 @@ export class ProviderManager implements IProviderManager {
         admitRequest: (options, name) => {
           const owner = this.runtime;
           return {
-            ...options,
+            ...this.bindAppliedOAuth(options, name),
             runtimeKind: options.runtimeKind ?? owner?.runtimeKind,
             userMemory: options.userMemory,
             invocation:
@@ -546,10 +642,11 @@ export class ProviderManager implements IProviderManager {
     let finalProvider: IProvider = provider;
 
     // First wrap with RetryOrchestrator for centralized retry/failover
-    finalProvider = new RetryOrchestrator(finalProvider, {
-      // Config will be read from ephemeral settings at call time
-      // Default values will be used if not provided
-    });
+    finalProvider = new RetryOrchestrator(
+      finalProvider,
+      undefined,
+      routingTraceStoreFor(this),
+    );
 
     // Then wrap with LoggingProviderWrapper for token tracking
     if (this.config) {
@@ -703,6 +800,11 @@ export class ProviderManager implements IProviderManager {
    */
   getProviderByName(name: string): IProvider | undefined {
     return this.providers.get(name);
+  }
+
+  /** Redacted trace of this manager's recent routed requests, oldest first. */
+  readRoutingRequests(): readonly RoutingRequestSnapshot[] {
+    return routingTraceStoreFor(this).snapshot();
   }
 
   private bindRequestProvider(provider: IProvider): IProvider {

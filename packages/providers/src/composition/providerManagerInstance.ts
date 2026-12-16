@@ -543,7 +543,7 @@ export function createProviderPopulationTarget(
   tokens: TokenStore,
 ): ProviderPopulationTarget {
   return {
-    bindRetryOperations: () => bindOwnerRetryOperations(manager, oauth),
+    bindRetryOperations: () => manager.bindOAuthRetryOperations(oauth),
     activateReplay: (config, path) =>
       tryActivateFakeProvider(manager, config, path),
     configure: (config) => {
@@ -651,18 +651,6 @@ export function populateProviderManager(input: ProviderPopulationInput): void {
     target.activateConfigured(config, settings, user);
   target.attachMessages(addItem);
   target.bindAliasRefresh(registration);
-}
-
-function bindOwnerRetryOperations(
-  manager: ProviderManager,
-  oauthManager: OAuthManager,
-): void {
-  manager.setRetryOperationsFactory((providerName, profileId) =>
-    oauthManager.composeRetryOperations(
-      providerName,
-      profileId ? { profileId } : undefined,
-    ),
-  );
 }
 
 function registerAliasRefresher(

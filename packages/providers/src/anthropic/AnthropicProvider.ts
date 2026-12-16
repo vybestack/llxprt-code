@@ -80,7 +80,7 @@ import {
 import { collectUnsupportedMedia } from '../utils/mediaUtils.js';
 import {
   createAnthropicMissingCredentialError,
-  resolveAnthropicCredential,
+  resolveAnthropicClientAuthToken,
 } from './AnthropicCredentialResolution.js';
 import {
   isAnthropicImageDimensionLimitError,
@@ -247,35 +247,6 @@ export class AnthropicProvider extends BaseProvider {
     return new DebugLogger('llxprt:anthropic:ratelimit');
   }
 
-  private async resolveClientAuthToken(
-    options: NormalizedGenerateChatOptions,
-    preparedAuthToken: string | undefined,
-  ): Promise<string> {
-    if (preparedAuthToken !== undefined) {
-      return preparedAuthToken;
-    }
-
-    const runtimeAuthToken: unknown = options.resolved.authToken;
-    if (
-      typeof runtimeAuthToken === 'string' &&
-      runtimeAuthToken.trim() !== ''
-    ) {
-      return runtimeAuthToken;
-    }
-    if (!isRuntimeAuthTokenProvider(runtimeAuthToken)) {
-      return this.getAuthTokenForPrompt();
-    }
-
-    return resolveAnthropicCredential({
-      options,
-      providerName: this.name,
-      oauthProvider: this.baseProviderConfig.oauthProvider,
-      oauthEligible: this.isOAuthEligible(options.resolved.baseURL),
-      readToken: runtimeAuthToken.provide,
-      readFallback: () => this.getAuthTokenForPrompt(),
-    });
-  }
-
   /**
    * @plan PLAN-20251023-STATELESS-HARDENING.P08
    * @requirement REQ-SP4-002
@@ -288,10 +259,15 @@ export class AnthropicProvider extends BaseProvider {
     preparedAuthToken?: string,
   ): Promise<{ client: Anthropic; authToken: string }> {
     const authLogger = this.getAuthLogger();
-    const authToken = await this.resolveClientAuthToken(
+    const authToken = await resolveAnthropicClientAuthToken({
       options,
+      providerName: this.name,
+      oauthProvider: this.baseProviderConfig.oauthProvider,
+      oauthManager: this.baseProviderConfig.oauthManager,
+      oauthEligible: this.isOAuthEligible(options.resolved.baseURL),
       preparedAuthToken,
-    );
+      readFallback: () => this.getAuthTokenForPrompt(),
+    });
     const baseURL = options.resolved.baseURL;
     if (authToken === '') {
       authLogger.debug(
@@ -652,10 +628,15 @@ export class AnthropicProvider extends BaseProvider {
       effectiveOptions.resolved.telemetry,
       prepared?.authToken,
     );
-    const isOAuth = prepared?.isOAuth ?? this.classifyOAuthToken(authToken);
+    const isOAuth = this.classifyOAuthToken(authToken);
     const requestContext =
-      prepared?.requestContext ??
-      (await this.prepareRequestContext(effectiveOptions, isOAuth, authToken));
+      prepared?.isOAuth === isOAuth
+        ? prepared.requestContext
+        : await this.prepareRequestContext(
+            effectiveOptions,
+            isOAuth,
+            authToken,
+          );
     registerAnthropicRequestCleanup(mediaRequest, requestContext.requestBody);
 
     const customHeaders = buildAnthropicRequestHeaders({

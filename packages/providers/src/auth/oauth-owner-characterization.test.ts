@@ -222,6 +222,16 @@ describe('OAuth ownership (#2616)', () => {
     });
 
     it('profile-scoped session bucket overrides remain on the manager that set them', async () => {
+      // A session selection only applies while it is a member of the profile's
+      // slot list, so the profile lists both slots here.
+      await new ProfileManager().saveProfile(profileA, {
+        version: 1,
+        provider: 'codex',
+        model: 'gpt-5',
+        modelParams: {},
+        ephemeralSettings: {},
+        auth: { type: 'oauth', buckets: ['alpha', 'beta'] },
+      });
       firstOAuth.setSessionBucket('codex', 'beta', { profileId: profileA });
       expect(
         (await firstOAuth.getOAuthToken('codex', { profileId: profileA }))

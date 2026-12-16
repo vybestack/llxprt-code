@@ -157,6 +157,7 @@ export function unavailableAuthControl(): AuthCommandOperations {
     clearSessionBucket: unavailable,
     getAuthStatusWithBuckets: unavailable,
     setSessionBucket: unavailable,
+    selectStartingSlot: unavailable,
     getAuthStatus: unavailable,
     clearBrowserProfileAssociation: unavailable,
     setBrowserProfileAssociation: unavailable,

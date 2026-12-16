@@ -31,5 +31,6 @@ export function copyProviderRequestOptions(
     readCurrentBucket: input.readCurrentBucket,
     readFailoverReasons: input.readFailoverReasons,
     resetBucketSession: input.resetBucketSession,
+    beginBucketRequest: input.beginBucketRequest,
   };
 }

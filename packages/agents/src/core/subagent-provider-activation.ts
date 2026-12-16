@@ -12,7 +12,10 @@ import type { SessionSettingsOwner } from '@vybestack/llxprt-code-core/session/s
 import type { OAuthManager } from '@vybestack/llxprt-code-providers/auth.js';
 import type { Profile, SettingsService } from '@vybestack/llxprt-code-settings';
 import { assembleModelSelection } from '../api/model-selection.js';
-import { assembleProfileApplication } from '../api/profileApplicationAssembly.js';
+import {
+  assembleProfileApplication,
+  publishAppliedOAuthProfile,
+} from '../api/profileApplicationAssembly.js';
 import { executeProviderActivation } from '../api/providerActivationExecutor.js';
 import { assembleProviderSwitch } from '../api/providerSwitchAssembly.js';
 import type { SessionClientOwner } from '../session/session-client-owner.js';
@@ -59,6 +62,7 @@ export async function activateChildProvider(
       refreshAuth,
       assembleModelSelection(settingsOwner),
     );
+    publishAppliedOAuthProfile(providerManager, profile, profileName);
   }
 }
 

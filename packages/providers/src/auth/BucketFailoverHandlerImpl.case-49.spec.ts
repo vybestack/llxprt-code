@@ -95,9 +95,9 @@ describe('BucketFailoverHandlerImpl foreground and explicit all-bucket auth', ()
   it('does not prepare remaining buckets when the request is cancelled after the reauth switch', async () => {
     const { store, manager, handler } = await fixture(true);
     const controller = new AbortController();
-    const originalSetSessionBucket = manager.setSessionBucket.bind(manager);
-    manager.setSessionBucket = (...args) => {
-      originalSetSessionBucket(...args);
+    const originalSetAttemptBucket = manager.setAttemptBucket.bind(manager);
+    manager.setAttemptBucket = (...args) => {
+      originalSetAttemptBucket(...args);
       if (args[1] === 'bucket-b') {
         controller.abort();
       }

@@ -119,25 +119,11 @@ describe('Legacy v0.10 lock handling (issue #2819 — unverifiable, no auto-recl
     expect(status.liveness.status).toBe('unverifiable');
   });
 
-  it('forceRecoverAuthLock removes a legacy lock with explicit acknowledgment', async () => {
+  it('force removes a legacy lock without an acknowledgment', async () => {
     const lockFile = authLockPath('codex', 'default');
     await writeLegacyLock(lockFile, 999999);
-
-    const store = createStore();
-
-    // Without ack → refuses
-    const resultWithoutAck = await store.forceRecoverAuthLock(
-      'codex',
-      'default',
-    );
-    expect(resultWithoutAck.recovered).toBe(false);
-    expect(resultWithoutAck.reason).toContain('acknowledge');
-
-    // With ack → removes (content unchanged since inspection)
-    const resultWithAck = await store.forceRecoverAuthLock('codex', 'default', {
-      acknowledgeAllStopped: true,
-    });
-    expect(resultWithAck.recovered).toBe(true);
+    const result = await createStore().forceRecoverAuthLock('codex', 'default');
+    expect(result.recovered).toBe(true);
     await expect(fs.stat(lockFile)).rejects.toThrow('ENOENT');
   });
 

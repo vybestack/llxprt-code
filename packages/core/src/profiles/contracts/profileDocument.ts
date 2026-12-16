@@ -18,6 +18,7 @@
  */
 export type ProfileAuthConfig =
   | { type: 'oauth'; buckets?: readonly string[] }
+  | { type: 'oauth'; buckets?: never; bucketSelector: 'all' }
   | { type: 'apikey' };
 
 /**
@@ -68,9 +69,16 @@ function isProfileAuthConfig(value: unknown): value is ProfileAuthConfig {
     return false;
   }
   if (value['type'] === 'oauth') {
-    if ('buckets' in value && value['buckets'] !== undefined) {
+    const hasBuckets = 'buckets' in value && value['buckets'] !== undefined;
+    const hasSelector =
+      'bucketSelector' in value && value['bucketSelector'] !== undefined;
+    if (hasBuckets && hasSelector) return false;
+    if (hasSelector) return value['bucketSelector'] === 'all';
+    if (hasBuckets) {
       return (
-        Array.isArray(value['buckets']) && value['buckets'].every(isString)
+        Array.isArray(value['buckets']) &&
+        value['buckets'].every(isString) &&
+        value['buckets'].every((bucket) => !/[{}]/u.test(bucket))
       );
     }
     return true;

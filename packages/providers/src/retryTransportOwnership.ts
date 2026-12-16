@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { RetriesExhaustedError } from './errors.js';
 import type { GenerateChatOptions, IProvider } from './IProvider.js';
 import {
   tryConsumeTransportAttempt,
@@ -11,7 +12,7 @@ import {
 } from './transportAttemptBudget.js';
 
 export function providerOwnsTransportAttempts(provider: IProvider): boolean {
-  return provider.transportAttemptOwnership === 'provider';
+  return provider.transportAttemptOwnership !== undefined;
 }
 
 export function beginProviderTransportAttempt(
@@ -27,7 +28,10 @@ export function accountProviderAttempt(
   budget: TransportAttemptBudget,
   usedBefore: number,
 ): void {
-  if (providerOwnsTransportAttempts(provider) && budget.used === usedBefore) {
+  if (
+    provider.transportAttemptOwnership === 'provider' &&
+    budget.used === usedBefore
+  ) {
     tryConsumeTransportAttempt(options);
   }
 }
@@ -48,4 +52,20 @@ export function createInitialRetryState(initialDelayMs: number): {
     consecutiveNetworkErrors: 0,
     consecutiveServerErrors: 0,
   };
+}
+
+export function transportBudgetExhaustedError(
+  cause?: unknown,
+): RetriesExhaustedError {
+  const message = 'Transport attempt budget exhausted';
+  return new RetriesExhaustedError(message, 'server_error', {
+    cause: new Error(message, { cause }),
+  });
+}
+
+export function requirePhysicalTransportAttempt(
+  options: Pick<GenerateChatOptions, 'metadata'>,
+): void {
+  if (!tryConsumeTransportAttempt(options))
+    throw transportBudgetExhaustedError();
 }

@@ -251,10 +251,10 @@ export async function readProcessStartTimeMs(
       {
         timeout: Math.max(1, timeoutMs),
         killSignal: 'SIGKILL',
-        env: { ...process.env, LC_ALL: 'C' },
+        env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
       },
     );
-    const value = Date.parse(stdout.trim());
+    const value = Date.parse(`${stdout.trim()} UTC`);
     return Number.isFinite(value) ? value : null;
   } catch {
     return null;

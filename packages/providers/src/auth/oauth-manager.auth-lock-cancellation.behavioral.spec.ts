@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { KeyringTokenStore } from '@vybestack/llxprt-code-core';
+import { KeyringTokenStore } from '@vybestack/llxprt-code-auth';
 import type { ISecureStore } from '@vybestack/llxprt-code-auth';
 import { OAuthManager } from './oauth-manager.js';
 import type { OAuthProvider } from './types.js';
@@ -58,12 +58,12 @@ describe('OAuthManager auth-lock cancellation behavior', () => {
     );
 
     const contender = new KeyringTokenStore({ secureStore, lockDir });
-    expect(
-      await contender.acquireAuthLock('codex', {
-        bucket: 'work',
-        waitMs: 100,
-      }),
-    ).toBe(true);
-    await contender.releaseAuthLock('codex', 'work');
+    const lease = await contender.acquireAuthLock('codex', {
+      bucket: 'work',
+      waitMs: 100,
+    });
+    if (lease === false)
+      throw new Error('Expected the auth lock to be released');
+    await lease.release();
   });
 });

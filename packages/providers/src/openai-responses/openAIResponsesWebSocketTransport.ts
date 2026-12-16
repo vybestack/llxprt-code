@@ -24,6 +24,7 @@
  */
 
 import { WebSocket } from 'undici';
+import { transportBudgetExhaustedError } from '../retryTransportOwnership.js';
 import type { IContent } from '@vybestack/llxprt-code-core/services/history/IContent.js';
 import {
   parseResponsesStream,
@@ -38,6 +39,7 @@ import { createAbortError } from '@vybestack/llxprt-code-core/utils/delay.js';
 import type { OpenAIResponsesRequest } from './OpenAIResponsesTypes.js';
 import { BoundedJsonBody } from '../utils/boundedJsonBody.js';
 import { isPreviousResponseNotFoundError } from './openAIResponsesStatefulRecovery.js';
+import { isQuotaExhaustionError } from '../utils/quotaExhaustion.js';
 import { ResponsesHiddenPrefix } from './openai-responses-hidden-prefix.js';
 import {
   decideLifecycleRetry,
@@ -104,6 +106,9 @@ export interface StreamResponseOptions {
   readonly responsesStored?: boolean;
   readonly onStreamLiveness?: ParseResponsesStreamOptions['onStreamLiveness'];
   readonly onResponseEvent?: () => void;
+  readonly canSendRequest?: () => boolean;
+  readonly beforeRequestSend?: () => void;
+  readonly onRequestSent?: () => void;
 }
 
 export interface WebSocketTransport {
@@ -538,6 +543,7 @@ function createResponseByteStream(
 async function sendBoundedRequestEnvelope(
   socket: TransportSocket,
   request: OpenAIResponsesRequest,
+  options: StreamResponseOptions,
 ): Promise<void> {
   const boundedEnvelope = new BoundedJsonBody(
     { ...request, type: 'response.create' },
@@ -547,7 +553,10 @@ async function sendBoundedRequestEnvelope(
     },
   );
   try {
-    socket.send(boundedEnvelope.toUint8Array());
+    const payload = boundedEnvelope.toUint8Array();
+    options.beforeRequestSend?.();
+    socket.send(payload);
+    options.onRequestSent?.();
   } catch (error) {
     try {
       await boundedEnvelope.dispose(error);
@@ -675,7 +684,7 @@ class CodexResponsesWebSocketTransport implements WebSocketTransport {
       throwIfAborted(options.abortSignal);
       // #3199: the physical body goes out through the bounded envelope so a
       // large media payload cannot serialize an unbounded string here.
-      await sendBoundedRequestEnvelope(socket, request);
+      await sendBoundedRequestEnvelope(socket, request, options);
       for await (const message of parseResponsesStream(
         createResponseByteStream(source),
         {
@@ -701,6 +710,9 @@ class CodexResponsesWebSocketTransport implements WebSocketTransport {
     } catch (error) {
       checkAbort();
       const outcome = decideLifecycleRetry(error, state);
+      if (outcome.retry && options.canSendRequest?.() === false) {
+        throw transportBudgetExhaustedError(error);
+      }
       if (!outcome.retry) {
         if (error instanceof Error && error.name === 'AbortError') throw error;
         yield* prefix.publish(checkAbort);
@@ -901,7 +913,7 @@ export async function* streamOverWebSocketOrFallback(
       throw error;
     }
     // Never replay after any IContent has reached the consumer.
-    if (contentYielded) {
+    if (contentYielded || streamOptions.canSendRequest?.() === false) {
       throw error;
     }
     // #3446: a stateful connection-renewal verdict and a parent-not-found
@@ -910,7 +922,8 @@ export async function* streamOverWebSocketOrFallback(
     // later turns re-discover it and the provider degrades to sticky HTTP.
     if (
       isStatefulConnectionRenewalError(error) ||
-      isPreviousResponseNotFoundError(error)
+      isPreviousResponseNotFoundError(error) ||
+      isQuotaExhaustionError(error)
     ) {
       throw error;
     }

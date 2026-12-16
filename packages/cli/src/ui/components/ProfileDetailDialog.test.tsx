@@ -216,4 +216,21 @@ describe('ProfileDetailDialog delete confirmation', () => {
     expect(spies.onClose).toHaveBeenCalledTimes(1);
     expect(spies.onDelete).not.toHaveBeenCalled();
   });
+
+  it('displays the provider-scoped all-buckets selector', () => {
+    const profile: Profile = {
+      version: 1,
+      provider: 'codex',
+      model: 'astra',
+      modelParams: {},
+      ephemeralSettings: {},
+      auth: { type: 'oauth', bucketSelector: 'all' },
+    };
+
+    const { lastFrame } = renderDialog(profile);
+
+    expect(profileDetailFrameOrEmpty(lastFrame())).toContain(
+      'Buckets: all OAuth buckets for this provider',
+    );
+  });
 });

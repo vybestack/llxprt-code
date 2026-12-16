@@ -17,6 +17,7 @@
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import {
+  AuthConfigSchema,
   writeProfileFile,
   type ProfileManager,
 } from '@vybestack/llxprt-code-settings';
@@ -89,9 +90,16 @@ export function toProfileDocument(profile: Profile): ProfileDocument {
  */
 function copyAuthConfig(
   auth: AuthConfig | ProfileAuthConfig,
-): { type: 'oauth'; buckets: string[] } | { type: 'apikey' } {
-  if (auth.type === 'oauth') {
-    return { type: 'oauth', buckets: auth.buckets ? [...auth.buckets] : [] };
+):
+  | { type: 'oauth'; buckets: string[] }
+  | { type: 'oauth'; bucketSelector: 'all' }
+  | { type: 'apikey' } {
+  const config = AuthConfigSchema.parse(auth);
+  if (config.type === 'oauth') {
+    if (config.bucketSelector === 'all') {
+      return { type: 'oauth', bucketSelector: 'all' };
+    }
+    return { type: 'oauth', buckets: config.buckets ?? [] };
   }
   return { type: 'apikey' };
 }

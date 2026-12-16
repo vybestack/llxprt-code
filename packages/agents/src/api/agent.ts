@@ -6,6 +6,7 @@ import type { AgentModelParametersControl } from './model-parameters.js';
 import type { AgentSettingsControl } from './control/settings-control.js';
 import type { AgentToolFormatControl } from './control/tool-format-control.js';
 import type { SessionProviderReads } from './session-provider-reads.js';
+import type { RoutingRequestSnapshot } from '@vybestack/llxprt-code-core/runtime/contracts/index.js';
 import type { NetworkFetch } from '@vybestack/llxprt-code-core/utils/fetch.js';
 import type { ImageOperationRunner } from '@vybestack/llxprt-code-core/services/image/imageCapability.js';
 import type {
@@ -1092,6 +1093,8 @@ export interface Agent extends AgentProviderFileOperations {
     profileName: string | null;
     modelParams: Record<string, unknown>;
     ephemeralSettings: Record<string, unknown>;
+    /** Redacted trace of this agent's recent routed requests, oldest first. */
+    routingRequests?: readonly RoutingRequestSnapshot[];
   };
 
   chat(input: AgentInput, opts?: TurnOptions): Promise<AgentResult>;

@@ -24,7 +24,10 @@ import {
   SecureStore,
   type KeyringAdapter,
 } from '@vybestack/llxprt-code-storage';
-import type { StandardProfile } from '@vybestack/llxprt-code-settings';
+import {
+  parseProfile,
+  type StandardProfile,
+} from '@vybestack/llxprt-code-settings';
 import { OAuthManager } from '@vybestack/llxprt-code-providers/auth.js';
 import type { OAuthProvider } from '@vybestack/llxprt-code-providers/auth.js';
 import { assertDefined } from '../../__tests__/assertions.js';
@@ -779,33 +782,35 @@ describe('Phase 10: OAuth Buckets Integration Testing', () => {
       // Load and verify profile
       const profilePath = path.join(profilesDir, 'apikey-profile.json');
       const content = await fs.readFile(profilePath, 'utf8');
-      const loaded = JSON.parse(content) as StandardProfile;
-
-      expect(loaded.auth).toBeDefined();
-      expect(loaded.auth?.type).toBe('apikey');
-      expect(loaded.auth?.buckets).toBeUndefined();
+      const loaded: unknown = JSON.parse(content);
+      expect(loaded).toMatchObject({ auth: { type: 'apikey' } });
+      if (
+        typeof loaded !== 'object' ||
+        loaded === null ||
+        !('auth' in loaded)
+      ) {
+        throw new Error('Expected a persisted auth block');
+      }
+      expect(loaded.auth).not.toHaveProperty('buckets');
     });
 
     it('should reject profiles with both OAuth buckets and API key', async () => {
-      // This is an invalid configuration
-      const invalidProfile = createValidProfile({
+      // The typed profile model cannot express this combination, so the saved
+      // document is written as raw JSON, as a hand-edited file would be.
+      const invalidProfile: unknown = {
+        ...createValidProfile(),
         auth: {
           type: 'apikey',
-          buckets: ['bucket1', 'bucket2'], // Invalid: API key can't have buckets
+          buckets: ['bucket1', 'bucket2'],
         },
-      });
-
-      await createTempProfile(tempDir, 'invalid-profile', invalidProfile);
-
-      // When loading this profile, the auth config should be invalid
+      };
       const profilePath = path.join(profilesDir, 'invalid-profile.json');
-      const content = await fs.readFile(profilePath, 'utf8');
-      const loaded = JSON.parse(content);
+      await fs.mkdir(profilesDir, { recursive: true });
+      await fs.writeFile(profilePath, JSON.stringify(invalidProfile), 'utf8');
 
-      // Zod validation would reject this, but here we just verify structure
-      expect(loaded.auth.type).toBe('apikey');
-      expect(loaded.auth.buckets).toBeDefined();
-      // Note: Actual validation would happen in profile loading code
+      const content = await fs.readFile(profilePath, 'utf8');
+
+      expect(() => parseProfile(JSON.parse(content))).toThrow(/buckets/);
     });
 
     it('should preserve existing profile fields when adding auth', async () => {

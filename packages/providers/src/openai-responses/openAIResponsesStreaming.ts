@@ -31,6 +31,9 @@ import {
   type StreamResponseOptions,
   type WebSocketTransport,
 } from './openAIResponsesWebSocketTransport.js';
+import { requirePhysicalTransportAttempt } from '../retryTransportOwnership.js';
+import { hasTransportAttemptRemaining } from '../transportAttemptBudget.js';
+import { routingSendObserver } from '../routingTrace.js';
 import type { ResponsesExecutorDeps } from './openAIResponsesExecutor.js';
 
 export async function* streamResponses(
@@ -121,6 +124,11 @@ function buildWebSocketStreamOptions(
     includeThinkingInResponse: params.includeThinkingInResponse,
     responsesStored: params.responsesStored,
     onStreamLiveness: params.normalizedOptions.onStreamLiveness,
+    canSendRequest: () =>
+      hasTransportAttemptRemaining(params.normalizedOptions),
+    beforeRequestSend: () =>
+      requirePhysicalTransportAttempt(params.normalizedOptions),
+    onRequestSent: routingSendObserver(params.normalizedOptions.metadata),
   };
 }
 

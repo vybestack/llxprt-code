@@ -11,6 +11,7 @@ import { raceWithAbort } from './utils/abortSignal.js';
 import { resetRetryErrorCounters } from './retryErrorClassification.js';
 import { resolveFailoverReason } from './retryDelayPolicy.js';
 import { permitsBucketFailover } from './errors.js';
+import { isQuotaExhaustionError } from './utils/quotaExhaustion.js';
 import {
   decodeRetryFailure,
   type RetryFailure,
@@ -20,6 +21,24 @@ import type { DebugLogger } from '@vybestack/llxprt-code-core/debug/DebugLogger.
 export type RetryAction =
   | { type: 'throw'; error: unknown }
   | { type: 'continue' };
+
+export function bucketRejectionReason(
+  error: unknown,
+): NonNullable<FailoverContext['triggeringReason']> {
+  const failure = decodeRetryFailure(error);
+  switch (failure.kind) {
+    case 'rate_limit':
+      return isQuotaExhaustionError(failure.cause)
+        ? 'quota-exhausted'
+        : 'rate-limited';
+    case 'auth':
+      return 'auth-rejected';
+    case 'payment':
+      return 'payment';
+    default:
+      return 'provider-failed';
+  }
+}
 
 export interface FailoverState {
   consecutive429s: number;
@@ -32,6 +51,11 @@ export interface FailoverState {
 
 export interface FailoverFlags {
   is429: boolean;
+  /**
+   * The provider's own error body says this account's quota is exhausted
+   * (not merely that it is throttled). A same-slot retry cannot succeed.
+   */
+  isQuotaExhausted: boolean;
   is402: boolean;
   isAuthError: boolean;
   isNetworkError: boolean;
@@ -84,6 +108,8 @@ export function flagsFromFailure(failure: RetryFailure): FailoverFlags {
       failure.kind === 'rate_limit' ||
       failure.kind === 'overload' ||
       inBandServer,
+    isQuotaExhausted:
+      failure.kind === 'rate_limit' && isQuotaExhaustionError(failure.cause),
     is402: failure.kind === 'payment',
     isAuthError: failure.kind === 'auth',
     isNetworkError: failure.kind === 'network',
@@ -110,7 +136,7 @@ export function shouldAttemptFailover(
   if (flags.is429 && state.consecutive429s > failoverThreshold) {
     return true;
   }
-  if (flags.is402) {
+  if (flags.isQuotaExhausted || flags.is402) {
     return true;
   }
   if (flags.isAuthError && state.consecutiveAuthErrors > 1) {
@@ -141,6 +167,7 @@ export async function attemptBucketFailover(
   authRetryTimeoutMs: number,
   signal: AbortSignal | undefined,
   logger: DebugLogger,
+  triggeringReason?: FailoverContext['triggeringReason'],
 ): Promise<'continue' | 'exhausted'> {
   const failoverReason = resolveFailoverReason(
     is429,
@@ -155,6 +182,7 @@ export async function attemptBucketFailover(
 
   const failoverContext: FailoverContext = {
     triggeringStatus: errorStatus,
+    triggeringReason,
     authRetryTimeoutMs,
     signal,
   };

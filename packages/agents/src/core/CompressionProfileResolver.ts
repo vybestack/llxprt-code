@@ -2,7 +2,10 @@ import type { ProviderFileLifecycle } from '@vybestack/llxprt-code-providers';
 import type { RequestMediaResolutionService } from '@vybestack/llxprt-code-core/storage/request-media-resolver.js';
 import type { ProviderFileBindingStore } from '@vybestack/llxprt-code-core/runtime/providerRuntimeContext.js';
 import type { ProfileDefinitionReads } from '@vybestack/llxprt-code-core';
-import { applyProfileSettings } from '@vybestack/llxprt-code-settings';
+import {
+  applyProfileSettings,
+  AuthConfigSchema,
+} from '@vybestack/llxprt-code-settings';
 import type { PrepareProviderInvocation } from '@vybestack/llxprt-code-core/runtime/AgentRuntimeContext.js';
 import type { NetworkFetch } from '@vybestack/llxprt-code-core/utils/fetch.js';
 /**
@@ -386,6 +389,16 @@ export async function buildCompressionProfileResolvedOptions(
 // Orchestrating resolvers
 // ---------------------------------------------------------------------------
 
+function withoutCompressionKeys(
+  ephemerals: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(ephemerals).filter(
+      ([key]) => !['auth-key', 'auth-key-name', 'auth-keyfile'].includes(key),
+    ),
+  );
+}
+
 /**
  * Resolve a single standard compression profile into a provider + runtime +
  * resolved options + invocation context.
@@ -398,24 +411,41 @@ export async function resolveStandardCompressionProvider(
   config: Config | undefined,
   parentEphemerals: Record<string, unknown> = {},
 ): Promise<CompressionProviderResult> {
+  const auth = AuthConfigSchema.optional().parse(profile.auth);
+  const explicitOAuth =
+    auth?.type === 'oauth' &&
+    (auth.bucketSelector === 'all' || (auth.buckets?.length ?? 0) > 0);
+  const effectiveProfile: StandardProfile = explicitOAuth
+    ? {
+        ...profile,
+        ephemeralSettings: withoutCompressionKeys({
+          ...profile.ephemeralSettings,
+        }),
+      }
+    : profile;
   const provider = ctx.resolveExplicitCompressionProvider(
     profileName,
     profile.provider,
   );
   const profileSettings = new SettingsService();
-  await applyProfileSettings(profileName, profile, profileSettings);
+  await applyProfileSettings(profileName, effectiveProfile, profileSettings);
   applyCompressionProfileParentEphemerals(
     profileSettings,
     profile.provider,
-    parentEphemerals,
+    explicitOAuth ? withoutCompressionKeys(parentEphemerals) : parentEphemerals,
   );
 
-  applyCompressionProfileSettings(profileSettings, profileName, profile);
+  applyCompressionProfileSettings(
+    profileSettings,
+    profileName,
+    effectiveProfile,
+  );
 
   const purpose = purposeOf(ctx);
   const runtimeId = `${ctx.providerRuntime.runtimeId}::${purpose.runtimeSegment}:${profileName}`;
   const metadata = {
     ...(ctx.providerRuntime.metadata ?? {}),
+    ...(explicitOAuth ? { profileId: profileName, authIntent: 'oauth' } : {}),
     source: purpose.source,
     [purpose.profileKey]: profileName,
     [purpose.providerKey]: profile.provider,

@@ -53,7 +53,7 @@ export type {
   TokenStore,
   AuthLockStatus,
   AuthLockRecoveryResult,
-  ForceRecoverOptions,
+  AuthLockLease,
   LockSchemaClassification,
   LockStartTimeSource,
   TokenVisibility,

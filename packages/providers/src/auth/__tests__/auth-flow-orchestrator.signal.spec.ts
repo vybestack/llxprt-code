@@ -8,8 +8,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { OAuthUIBridge, type ISecureStore } from '@vybestack/llxprt-code-auth';
-import { KeyringTokenStore } from '@vybestack/llxprt-code-core';
+import {
+  OAuthUIBridge,
+  type AuthLockLease,
+  type ISecureStore,
+} from '@vybestack/llxprt-code-auth';
+import { KeyringTokenStore } from '@vybestack/llxprt-code-auth';
 import { AuthFlowOrchestrator } from '../auth-flow-orchestrator.js';
 import { ProviderRegistry } from '../provider-registry.js';
 import type {
@@ -90,17 +94,23 @@ class GatedTokenStore extends KeyringTokenStore {
     return this.lockRelease.promise;
   }
 
-  override async releaseAuthLock(
-    provider: string,
-    bucket?: string,
-  ): Promise<void> {
-    try {
-      await super.releaseAuthLock(provider, bucket);
-    } catch (error) {
-      this.lockRelease.reject(error);
-      throw error;
-    }
-    this.lockRelease.resolve();
+  override async acquireAuthLock(
+    ...args: Parameters<KeyringTokenStore['acquireAuthLock']>
+  ): Promise<AuthLockLease | false> {
+    const lease = await super.acquireAuthLock(...args);
+    if (lease === false) return false;
+    return {
+      ...lease,
+      release: async () => {
+        try {
+          await lease.release();
+        } catch (error) {
+          this.lockRelease.reject(error);
+          throw error;
+        }
+        this.lockRelease.resolve();
+      },
+    };
   }
 
   failNextRemove(error: Error): void {
@@ -256,28 +266,19 @@ class GatedOAuthProvider implements OAuthProvider {
  * releases it, so cancellation can arrive while the orchestrator waits.
  */
 class LockGatedTokenStore extends KeyringTokenStore {
-  private pendingLock:
-    | { readonly resolve: (acquired: boolean) => void }
-    | undefined;
+  private readonly gate = createDeferred();
+  readonly waitingForLock = createDeferred();
 
-  private gateArmed = true;
-
-  releaseLockAcquisition(acquired: boolean): void {
-    this.pendingLock?.resolve(acquired);
-    this.pendingLock = undefined;
+  releaseLockAcquisition(): void {
+    this.gate.resolve();
   }
 
   override async acquireAuthLock(
-    provider: string,
-    options?: { waitMs?: number; bucket?: string },
-  ): Promise<boolean> {
-    if (!this.gateArmed) {
-      return super.acquireAuthLock(provider, options);
-    }
-    this.gateArmed = false;
-    return new Promise<boolean>((resolve) => {
-      this.pendingLock = { resolve };
-    });
+    ...args: Parameters<KeyringTokenStore['acquireAuthLock']>
+  ): Promise<AuthLockLease | false> {
+    this.waitingForLock.resolve();
+    await this.gate.promise;
+    return super.acquireAuthLock(...args);
   }
 }
 
@@ -293,6 +294,7 @@ function createFacade(tokenStore: TokenStore): BucketFailoverOAuthManagerLike {
   };
 }
 
+/** Content identity of a lock file, so "unchanged" is judged by what it holds. */
 /**
  * @plan PLAN-20260827-ISSUE2562.P02
  * @requirement REQ-2562-2
@@ -300,11 +302,13 @@ function createFacade(tokenStore: TokenStore): BucketFailoverOAuthManagerLike {
 describe('AuthFlowOrchestrator signal threading', () => {
   let tempDir: string;
   let tokenStore: KeyringTokenStore;
+  let secureStore: ISecureStore;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(join(tmpdir(), 'auth-flow-signal-'));
+    secureStore = createInMemorySecureStore();
     tokenStore = new KeyringTokenStore({
-      secureStore: createInMemorySecureStore(),
+      secureStore,
       lockDir: join(tempDir, 'locks'),
     });
   });
@@ -344,13 +348,13 @@ describe('AuthFlowOrchestrator signal threading', () => {
     provider: string,
     bucket: string,
   ): Promise<void> {
-    for (let attempt = 0; attempt < 500; attempt += 1) {
-      const acquired = await tokenStore.acquireAuthLock(provider, { bucket });
-      if (acquired === true) {
-        await tokenStore.releaseAuthLock(provider, bucket);
-        return;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 1));
+    const lease = await tokenStore.acquireAuthLock(provider, {
+      bucket,
+      waitMs: 2_000,
+    });
+    if (lease !== false) {
+      await lease.release();
+      return;
     }
     throw new Error(
       `Auth lock for ${provider}/${bucket} was never released after cancellation`,
@@ -388,6 +392,114 @@ describe('AuthFlowOrchestrator signal threading', () => {
     );
   });
 
+  it('does not persist a late browser result or enable OAuth after eviction (REQ-5/P06)', async () => {
+    const providerName = 'recording';
+    const bucket = 'work';
+    const lateToken = makeToken('fixture-evicted-owner');
+    const issuerStarted = createDeferred();
+    const allowIssuerResult = createDeferred();
+    const { orchestrator, registry } = createOrchestratorHarness({
+      name: providerName,
+      initiateAuth: async (): Promise<OAuthToken> => {
+        issuerStarted.resolve();
+        await allowIssuerResult.promise;
+        return lateToken;
+      },
+      getToken: async (): Promise<null> => null,
+      refreshToken: async (): Promise<null> => null,
+    });
+    const successor = new KeyringTokenStore({
+      secureStore,
+      lockDir: join(tempDir, 'locks'),
+    });
+    const successorToken = makeToken('fixture-successor');
+    const authentication = orchestrator.authenticate(providerName, bucket);
+    const settled = Promise.allSettled([authentication]);
+    let successorLease: AuthLockLease | false = false;
+
+    try {
+      await Promise.race([issuerStarted.promise, authentication]);
+      const lock = await tokenStore.inspectAuthLock(providerName, bucket);
+      expect(lock).toMatchObject({ exists: true, ownerPid: process.pid });
+      const originalBytes = await fs.readFile(lock.canonicalPath);
+
+      const forced = await tokenStore.forceRecoverAuthLock(
+        providerName,
+        bucket,
+      );
+      expect(forced.recovered).toBe(true);
+      successorLease = await successor.acquireAuthLock(providerName, {
+        bucket,
+        waitMs: 0,
+      });
+      if (successorLease === false) throw new Error('Expected successor lease');
+      const successorBytes = await fs.readFile(lock.canonicalPath);
+      expect(successorBytes).not.toStrictEqual(originalBytes);
+      await successor.saveToken(providerName, successorToken, bucket);
+
+      allowIssuerResult.resolve();
+      await settled;
+
+      expect({
+        stored: await successor.getToken(providerName, bucket),
+        successorLock: await fs.readFile(lock.canonicalPath),
+        evictedOwnerEnabled: registry.isOAuthEnabled(providerName),
+      }).toStrictEqual({
+        stored: successorToken,
+        successorLock: successorBytes,
+        evictedOwnerEnabled: false,
+      });
+    } finally {
+      allowIssuerResult.resolve();
+      await settled;
+      await orchestrator.dispose();
+      if (successorLease !== false) await successorLease.release();
+    }
+  });
+
+  it('does not commit an evicted login refresh over a successor in the same store', async () => {
+    const expired = { ...makeToken('expired-fixture'), expiry: 1 };
+    await tokenStore.saveToken('recording', expired, 'work');
+    const provider = new GatedOAuthProvider();
+    provider.deferNextRefresh();
+    const { orchestrator, registry } = createOrchestratorHarness(provider);
+    const authentication = orchestrator.authenticate('recording', 'work');
+    const settled = Promise.allSettled([authentication]);
+    try {
+      await Promise.race([provider.refreshStarted.promise, authentication]);
+      const refreshLock = join(tempDir, 'locks', 'recording-work-refresh.lock');
+      const refreshBefore = await fs.readFile(refreshLock);
+      expect(
+        (await tokenStore.forceRecoverAuthLock('recording', 'work')).recovered,
+      ).toBe(true);
+      await expect(fs.readFile(refreshLock)).resolves.toStrictEqual(
+        refreshBefore,
+      );
+      const successor = await tokenStore.acquireAuthLock('recording', {
+        bucket: 'work',
+        waitMs: 0,
+      });
+      if (successor === false) throw new Error('Expected successor lease');
+      const successorToken = makeToken('same-store-successor');
+      await successor.runWhileOwned(() =>
+        tokenStore.saveToken('recording', successorToken, 'work'),
+      );
+      provider.resolveRefresh(makeToken('evicted-refresh'));
+      await expect(authentication).rejects.toThrow(
+        'Auth lock ownership was lost',
+      );
+      expect(await tokenStore.getToken('recording', 'work')).toStrictEqual(
+        successorToken,
+      );
+      expect(registry.isOAuthEnabled('recording')).toBe(false);
+      await successor.release();
+    } finally {
+      provider.resolveRefresh(makeToken('evicted-refresh'));
+      await settled;
+      await orchestrator.dispose();
+    }
+  });
+
   it('restores the prior credential when cancellation races with persistence', async () => {
     const gatedStore = new GatedTokenStore({
       secureStore: createInMemorySecureStore(),
@@ -416,6 +528,53 @@ describe('AuthFlowOrchestrator signal threading', () => {
     await expect(authentication).rejects.toBe(cancellation);
     await gatedStore.lockReleased;
     expect(await gatedStore.getToken('recording', 'work')).toStrictEqual(
+      priorToken,
+    );
+    expect(registry.isOAuthEnabled('recording')).toBe(false);
+  });
+
+  it('keeps force out of an in-flight credential save and cancellation rollback', async () => {
+    const lockDir = join(tempDir, 'force-during-cancel-locks');
+    const gatedStore = new GatedTokenStore({ secureStore, lockDir });
+    const successor = new KeyringTokenStore({ secureStore, lockDir });
+    tokenStore = gatedStore;
+    const priorToken = {
+      ...makeToken('prior-fixture'),
+      refresh_token: '',
+      expiry: 1,
+    };
+    await gatedStore.saveToken('recording', priorToken, 'work');
+    const gate = gatedStore.gateNextSave();
+    const { orchestrator, registry } = createOrchestratorHarness(
+      new RecordingOAuthProvider(),
+    );
+    const controller = new AbortController();
+    const cancellation = new DOMException(
+      'cancelled fixture login',
+      'AbortError',
+    );
+    const authentication = orchestrator.authenticate('recording', 'work', {
+      signal: controller.signal,
+    });
+    const settled = Promise.allSettled([authentication]);
+    try {
+      await Promise.race([gate.started.promise, authentication]);
+      controller.abort(cancellation);
+      const force = await successor.forceRecoverAuthLock('recording', 'work');
+      expect(force.reason).toContain('holds the recovery fence');
+      expect(
+        await successor.acquireAuthLock('recording', {
+          bucket: 'work',
+          waitMs: 0,
+        }),
+      ).toBeFalsy();
+    } finally {
+      gate.release.resolve();
+      await settled;
+      await orchestrator.dispose();
+    }
+    await expect(authentication).rejects.toBe(cancellation);
+    expect(await successor.getToken('recording', 'work')).toStrictEqual(
       priorToken,
     );
     expect(registry.isOAuthEnabled('recording')).toBe(false);
@@ -654,10 +813,12 @@ describe('AuthFlowOrchestrator signal threading', () => {
     const authentication = orchestrator.authenticate('recording', 'work', {
       signal: controller.signal,
     });
+    await gatedStore.waitingForLock.promise;
     controller.abort(cancellation);
-    gatedStore.releaseLockAcquisition(true);
+    gatedStore.releaseLockAcquisition();
 
     await expect(authentication).rejects.toBe(cancellation);
     expect(provider.initiationCount).toBe(0);
+    await orchestrator.dispose();
   });
 });

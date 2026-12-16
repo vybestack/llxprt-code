@@ -37,9 +37,12 @@ import {
   type OAuthDialogAttempt,
   type AuthLockStatus,
   type AuthLockRecoveryResult,
-  type ForceRecoverOptions,
 } from '@vybestack/llxprt-code-auth';
-import type { ProviderRetryOperations } from '@vybestack/llxprt-code-core/runtime/contracts/ProviderRetryOperations.js';
+import {
+  OAuthSlotRecovery,
+  type RetryOperations,
+  type StartingSlotSelection,
+} from './oauthSlotRecovery.js';
 import { ProviderRegistry } from './provider-registry.js';
 import type { MessageBus } from '@vybestack/llxprt-code-core/confirmation-bus/message-bus.js';
 import type {
@@ -47,7 +50,11 @@ import type {
   OAuthTokenRequestMetadata as AuthOAuthTokenRequestMetadata,
 } from '@vybestack/llxprt-code-auth';
 import { ProactiveRenewalManager } from './proactive-renewal-manager.js';
-import { OAuthBucketManager } from './OAuthBucketManager.js';
+import {
+  OAuthBucketManager,
+  type OAuthSelectionScope,
+} from './OAuthBucketManager.js';
+import { enumerateStoredSlots } from './allSlotSelection.js';
 import {
   createOAuthProfileReads,
   type OAuthProfileReads,
@@ -66,7 +73,10 @@ import {
 } from './provider-usage-info.js';
 import { BrowserProfileAssociationStore } from './browser-profile-association-store.js';
 import type { BrowserProfileAssociation } from './browser-profile-association-store.js';
-import { resolveCurrentProfileOAuthContext } from './token-profile-resolver.js';
+import {
+  resolveCurrentProfileOAuthContext,
+  resolveProfileBucketSelector,
+} from './token-profile-resolver.js';
 
 /**
  * Compile-time structural compatibility marker: ensures the auth package's
@@ -86,30 +96,33 @@ export type _AuthOAuthTokenRequestMetadataCompat =
  * @plan PLAN-20260608-ISSUE1586.P12 — structural compatibility with auth OAuthManager interface verified at compile time
  */
 export class OAuthManager implements BucketFailoverOAuthManagerLike {
+  private readActiveRouteScopes?: (
+    provider: string,
+  ) => readonly OAuthSelectionScope[] | undefined;
+
+  bindActiveRouteScopes(
+    read: (provider: string) => readonly OAuthSelectionScope[] | undefined,
+  ): void {
+    this.readActiveRouteScopes = read;
+  }
+
   composeRetryOperations(
     providerName: string,
     metadata?: OAuthTokenRequestMetadata,
-  ): ProviderRetryOperations {
-    const readHandler = () =>
-      this.bucketManager.readFailoverHandler(providerName, metadata);
-    return {
-      readRetryAuthToken: async () =>
-        (await this.getToken(providerName, metadata)) ?? '',
-      handleAuthError: async (context) => {
-        await this.forceRefreshToken(
-          providerName,
-          context.failedAccessToken,
-          this.getSessionBucket(providerName, metadata),
-        );
-      },
-      tryBucketFailover: async (context) =>
-        (await readHandler()?.tryFailover(context)) ?? false,
-      readFailoverBuckets: () => readHandler()?.getBuckets() ?? [],
-      readCurrentBucket: () => readHandler()?.getCurrentBucket(),
-      readFailoverReasons: () =>
-        readHandler()?.getLastFailoverReasons?.() ?? {},
-      resetBucketSession: () => readHandler()?.resetSession?.(),
-    };
+  ): RetryOperations {
+    return this.slotRecovery.compose(providerName, metadata);
+  }
+
+  /**
+   * Makes future requests start at `bucket` for the one scope that lists it.
+   * An ambiguous choice is refused instead of guessed.
+   */
+  selectStartingSlot(
+    provider: string,
+    bucket: string,
+  ): Promise<StartingSlotSelection> {
+    this.foreground.assertOpen();
+    return this.slotRecovery.selectStartingSlot(provider, bucket);
   }
 
   configureBucketFailover(
@@ -138,17 +151,20 @@ export class OAuthManager implements BucketFailoverOAuthManagerLike {
     );
   }
 
-  resetBuckets(provider: string, continuation: boolean): void {
+  /**
+   * Request admission now owns visited-slot state per logical request, so a
+   * turn boundary only clears the provider-level handler's tried set. It never
+   * moves the user's starting slot or the last completed slot.
+   */
+  resetBuckets(provider: string, _continuation: boolean): void {
     this.foreground.assertOpen();
-    const handler = this.bucketManager.readFailoverHandler(provider);
-    if (continuation) handler?.resetSession?.();
-    else handler?.reset?.();
+    this.bucketManager.readFailoverHandler(provider)?.resetSession();
   }
 
   async ensureBucketsAuthenticated(provider: string): Promise<void> {
     await this.bucketManager
       .readFailoverHandler(provider)
-      ?.ensureBucketsAuthenticated?.();
+      ?.ensureBucketsAuthenticated();
   }
 
   clearRetryHandlers(): void {
@@ -179,6 +195,7 @@ export class OAuthManager implements BucketFailoverOAuthManagerLike {
   private readonly readSessionAuthPolicy: () => SessionAuthPolicy;
   private readonly profileReads: OAuthProfileReads;
   private readonly browserProfileStore: BrowserProfileAssociationStore;
+  private readonly slotRecovery: OAuthSlotRecovery;
 
   /**
    * Getter/setter for runtimeMessageBus.
@@ -286,6 +303,36 @@ export class OAuthManager implements BucketFailoverOAuthManagerLike {
       runtimeDeps?.invalidateAuthCaches,
     );
     this.browserProfileStore = new BrowserProfileAssociationStore();
+    this.slotRecovery = this.createSlotRecovery();
+  }
+
+  private createSlotRecovery(): OAuthSlotRecovery {
+    return new OAuthSlotRecovery({
+      owner: this,
+      bucketManager: this.bucketManager,
+      hasOAuthProvider: (name) =>
+        this.providerRegistry.getProvider(name) !== undefined,
+      getProfileBuckets: (name, metadata) =>
+        this.tokenAccessCoordinator.getProfileBuckets(name, metadata),
+      readProfileBucketSelector: (name, metadata) =>
+        resolveProfileBucketSelector(
+          name,
+          () => this.readSessionAuthPolicy().profileName,
+          metadata,
+          this.profileReads,
+        ),
+      listStoredBuckets: (name) => this.listBuckets(name),
+      getToken: (name, metadata) => this.getToken(name, metadata),
+      forceRefreshToken: (name, failed, bucket) =>
+        this.forceRefreshToken(name, failed, bucket),
+      readActiveRouteScopes: (name) => this.readActiveRouteScopes?.(name),
+      readCurrentProfileContext: (name) =>
+        resolveCurrentProfileOAuthContext(
+          name,
+          this.readSessionAuthPolicy().profileName,
+          this.profileReads,
+        ).catch(() => undefined),
+    });
   }
 
   isBrowserDisabled(): boolean {
@@ -684,13 +731,12 @@ export class OAuthManager implements BucketFailoverOAuthManagerLike {
 
   async forceRecoverAuthLock(
     provider: string,
-    bucket?: string,
-    options: ForceRecoverOptions = { acknowledgeAllStopped: false },
+    bucket: string,
   ): Promise<AuthLockRecoveryResult | null> {
     if (typeof this.tokenStore.forceRecoverAuthLock !== 'function') {
       return null;
     }
-    return this.tokenStore.forceRecoverAuthLock(provider, bucket, options);
+    return this.tokenStore.forceRecoverAuthLock(provider, bucket);
   }
 
   /**
@@ -718,6 +764,24 @@ export class OAuthManager implements BucketFailoverOAuthManagerLike {
     metadata?: OAuthTokenRequestMetadata,
   ): void {
     this.foreground.assertOpen();
+    this.bucketManager.recordStartingSlot(
+      provider,
+      bucket,
+      this.bucketManager.nextWriteOrder(),
+      metadata,
+    );
+  }
+
+  /**
+   * Internal recovery steps record the slot they are working on here. It is
+   * not a user's starting-slot choice and does not take part in write ordering.
+   */
+  setAttemptBucket(
+    provider: string,
+    bucket: string,
+    metadata?: OAuthTokenRequestMetadata,
+  ): void {
+    this.foreground.assertOpen();
     this.bucketManager.setSessionBucket(provider, bucket, metadata);
   }
 
@@ -732,12 +796,12 @@ export class OAuthManager implements BucketFailoverOAuthManagerLike {
         this.profileReads,
       );
       if (context === undefined) {
-        this.bucketManager.setSessionBucket(provider, bucket);
+        this.setSessionBucket(provider, bucket);
       } else if (
         context.providerMatches === true &&
         !context.hasExplicitBucketPolicy
       ) {
-        this.bucketManager.setSessionBucket(provider, bucket, context.metadata);
+        this.setSessionBucket(provider, bucket, context.metadata);
       }
     });
   }
@@ -775,10 +839,28 @@ export class OAuthManager implements BucketFailoverOAuthManagerLike {
     providerName: string,
     metadata?: OAuthTokenRequestMetadata,
   ): Promise<string[]> {
-    return this.tokenAccessCoordinator.doGetProfileBuckets(
+    // A member's admitted slot list outranks the saved profile document.
+    const admitted = this.bucketManager.readAdmittedSelector(
       providerName,
       metadata,
     );
+    if (admitted !== undefined) return admitted;
+    const listed = await this.tokenAccessCoordinator.doGetProfileBuckets(
+      providerName,
+      metadata,
+    );
+    if (listed.length > 0) return listed;
+    // A credential read that precedes request admission (a prompt projection,
+    // for one) still has to land on a stored slot of a profile that selects
+    // all of them, not on the implicit default slot.
+    const selector = await resolveProfileBucketSelector(
+      providerName,
+      () => this.readSessionAuthPolicy().profileName,
+      metadata,
+      this.profileReads,
+    );
+    if (selector !== 'all') return listed;
+    return enumerateStoredSlots(providerName, (name) => this.listBuckets(name));
   }
 
   /**

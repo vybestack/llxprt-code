@@ -142,9 +142,7 @@ export async function preparePreferredProviderCompletion(
   fakeResponses: string | undefined,
 ): Promise<void> {
   await settingsOwner.startTelemetry(config);
-  manager.setRetryOperationsFactory((name, profileId) =>
-    oauth.composeRetryOperations(name, profileId ? { profileId } : undefined),
-  );
+  manager.bindOAuthRetryOperations(oauth);
   manager.setRuntimeContext(
     createProviderRuntimeContext({
       runtimeId,

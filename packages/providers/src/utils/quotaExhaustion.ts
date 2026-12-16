@@ -7,13 +7,13 @@
 import { getErrorStatus } from '@vybestack/llxprt-code-core/utils/retry.js';
 
 /**
- * OpenAI error codes/types that indicate billing/credit exhaustion. A 429
- * carrying one of these can never succeed on retry — the user must resolve
- * their billing situation first (issue #3140).
+ * OpenAI and Codex codes/types that indicate account quota exhaustion.
+ * Retrying the same credential cannot resolve these errors.
  */
 export const TERMINAL_QUOTA_CODES = new Set([
   'insufficient_quota',
   'billing_hard_limit_reached',
+  'usage_limit_reached',
 ]);
 
 interface CodeBearingEnvelope {

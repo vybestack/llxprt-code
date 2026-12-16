@@ -349,9 +349,7 @@ export class ChildAgentAssembly {
     const { manager, tokenizer } = provider;
     const { oauth } = auth;
     await settingsOwner.startTelemetry(config);
-    manager.setRetryOperationsFactory((name, profileId) =>
-      oauth.composeRetryOperations(name, profileId ? { profileId } : undefined),
-    );
+    manager.bindOAuthRetryOperations(oauth);
     manager.setRuntimeContext(
       createProviderRuntimeContext({
         runtimeId: this.data.runtimeId,
