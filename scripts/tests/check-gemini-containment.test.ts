@@ -456,12 +456,16 @@ describe('gemini-containment gate — fixture layers', () => {
     if (typeof parsed === 'string') throw new Error(parsed);
     expect(parsed.contributions).toEqual([
       { providerId: 'gemini', aliases: ['gemini'] },
+      { providerId: 'google-ai-plan', aliases: ['google-ai-plan'] },
     ]);
     const hintsSrc = readFileSync(join(REPO_ROOT, HINTS_REL), 'utf8');
     const hints = parseProviderHints(hintsSrc);
     expect(typeof hints).not.toBe('string');
     if (typeof hints === 'string') throw new Error(hints);
-    expect(hints).toEqual({ gemini: GEMINI_PLUGIN_PKG });
+    expect(hints).toEqual({
+      gemini: GEMINI_PLUGIN_PKG,
+      'google-ai-plan': GEMINI_PLUGIN_PKG,
+    });
   });
 });
 

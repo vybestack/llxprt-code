@@ -19,6 +19,7 @@
 export const PLUGIN_PROVIDED_PROVIDER_HINTS: Readonly<Record<string, string>> =
   {
     gemini: '@vybestack/llxprt-plugin-google-gemini',
+    'google-ai-plan': '@vybestack/llxprt-plugin-google-gemini',
   };
 
 /**
