@@ -19,6 +19,7 @@ export type {
 } from './types.js';
 export type {
   OAuthManagerRuntimeMessageBusDeps,
+  SessionAuthPolicy,
   OAuthProvider,
   AuthCompletionOptions,
   AuthenticatorInterface,
