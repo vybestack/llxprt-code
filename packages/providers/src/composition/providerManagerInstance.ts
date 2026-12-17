@@ -389,6 +389,7 @@ function registerAllProviders(
   authOnlyEnabled: boolean,
   addItem: OAuthUICallback | undefined,
   providerContributions: ProviderContributionRegistry | undefined,
+  readSessionAuthPolicy: () => SessionAuthPolicy,
 ): void {
   registerAliasProviders(
     manager,
@@ -399,7 +400,7 @@ function registerAllProviders(
     oauthManager,
     config,
     authOnlyEnabled,
-    { providerContributions },
+    { providerContributions, readSessionAuthPolicy },
   );
 
   registerStandardOAuthProviders(
@@ -521,6 +522,7 @@ interface ProviderRegistrationOptions {
   readonly openaiApiKey: string | undefined;
   readonly openaiBaseUrl: string | undefined;
   readonly openaiProviderConfig: IProviderConfig;
+  readonly readSessionAuthPolicy: () => SessionAuthPolicy;
 }
 
 interface ProviderPopulationTarget {
@@ -563,6 +565,7 @@ export function createProviderPopulationTarget(
         options.authOnlyEnabled,
         options.addItem,
         options.providerContributions,
+        options.readSessionAuthPolicy,
       ),
     activateConfigured: (config, settings, user) =>
       activateExplicitProvider(manager, config, settings, user),
@@ -578,6 +581,7 @@ export function createProviderPopulationTarget(
         options.config,
         options.authOnlyEnabled,
         options.providerContributions,
+        options.readSessionAuthPolicy,
       ),
   };
 }
@@ -645,6 +649,15 @@ export function populateProviderManager(input: ProviderPopulationInput): void {
     openaiApiKey,
     openaiBaseUrl,
     openaiProviderConfig,
+    readSessionAuthPolicy: () => ({
+      profileName: null,
+      baseUrl: undefined,
+      bucketPrompt: undefined,
+      bucketDelay: undefined,
+      interactiveTimeoutMs: undefined,
+      noBrowser: readSetting('auth.noBrowser') === true,
+      authOnly: readSetting('authOnly') === true,
+    }),
   };
   target.registerProviders(registration);
   if (activateConfiguredProvider)
@@ -662,6 +675,7 @@ function registerAliasRefresher(
   config: Config | undefined,
   authOnlyEnabled: boolean,
   providerContributions: ProviderContributionRegistry | undefined,
+  readSessionAuthPolicy: () => SessionAuthPolicy,
 ): void {
   manager.registerAliasRefresher(() => {
     registerAliasProviders(
@@ -673,7 +687,7 @@ function registerAliasRefresher(
       oauthManager,
       config,
       authOnlyEnabled,
-      { providerContributions },
+      { providerContributions, readSessionAuthPolicy },
     );
   });
 }

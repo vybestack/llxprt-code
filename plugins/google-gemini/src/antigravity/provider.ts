@@ -12,6 +12,7 @@ import type {
   OAuthManager,
   OAuthProvider,
   OAuthToken,
+  SessionAuthPolicy,
 } from '@vybestack/llxprt-code-providers/auth.js';
 import {
   BaseProvider,
@@ -53,7 +54,10 @@ function antigravityToken(token: OAuthToken): AntigravityToken {
 class AntigravityOAuth implements OAuthProvider {
   readonly name = ANTIGRAVITY;
   private bucket = 'default';
-  constructor(private readonly manager: OAuthManager) {}
+  constructor(
+    private readonly manager: OAuthManager,
+    private readonly readSessionAuthPolicy?: () => SessionAuthPolicy,
+  ) {}
 
   setAuthContext(context: { bucket?: string }): void {
     this.bucket = context.bucket ?? 'default';
@@ -62,9 +66,13 @@ class AntigravityOAuth implements OAuthProvider {
   async initiateAuth(signal?: AbortSignal): Promise<AntigravityToken> {
     const bucket = this.bucket;
     return signIn(async (url) => {
-      if (this.manager.isBrowserDisabled() || !shouldLaunchBrowser())
+      if (this.browserUnavailable())
         throw new Error(
-          'Antigravity login requires an interactive browser on this machine',
+          'Antigravity login requires a browser on this machine. Run it from ' +
+            'a session that can open one (for example, the desktop session ' +
+            'this credential was created in), or forward the login callback ' +
+            'port over SSH: `ssh -R 51121:localhost:51121 <host>` so the ' +
+            'callback can reach the machine LLxprt is running on.',
         );
       const profile = await this.manager.getBrowserProfileAssociation(
         ANTIGRAVITY,
@@ -72,6 +80,11 @@ class AntigravityOAuth implements OAuthProvider {
       );
       await openBrowserSecurely(url, profile ?? undefined);
     }, signal);
+  }
+
+  private browserUnavailable(): boolean {
+    if (this.readSessionAuthPolicy?.().noBrowser === true) return true;
+    return this.manager.isBrowserDisabled() || !shouldLaunchBrowser();
   }
 
   getToken(): Promise<OAuthToken | null> {
@@ -91,7 +104,10 @@ class AntigravityOAuth implements OAuthProvider {
 }
 
 export class AntigravityProvider extends BaseProvider {
-  constructor(manager: OAuthManager) {
+  constructor(
+    manager: OAuthManager,
+    readSessionAuthPolicy?: () => SessionAuthPolicy,
+  ) {
     super({
       name: ANTIGRAVITY,
       baseURL: 'https://daily-cloudcode-pa.googleapis.com',
@@ -101,7 +117,9 @@ export class AntigravityProvider extends BaseProvider {
       envKeyNames: [],
     });
     if (!manager.getProvider(ANTIGRAVITY))
-      manager.registerProvider(new AntigravityOAuth(manager));
+      manager.registerProvider(
+        new AntigravityOAuth(manager, readSessionAuthPolicy),
+      );
   }
 
   protected override supportsOAuth(): boolean {

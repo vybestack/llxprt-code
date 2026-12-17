@@ -103,3 +103,35 @@ it('uses only stored OAuth for Neon and never bills on model errors', async () =
   expect(requests[0].headers.get('authorization')).toBe('Bearer plan-fixture');
   expect(requests[0].url).toEndWith('interactions:createPerUserQuota');
 });
+
+it('explains how to log in headlessly when no browser is available', async () => {
+  const store = new InMemoryTokenStore();
+  const manager = new OAuthManager(store);
+  const plan = llxprtRuntimePlugin.providers.find((p) => p.providerId === name);
+  const entry = plan?.builtinAliases.find((a) => a.alias === name);
+  if (!plan || !entry) throw new Error('Plan provider missing');
+  plan.createProvider(
+    { ...entry, source: 'plugin', filePath: 'plugin-builtin:google-ai-plan' },
+    {
+      oauthManager: manager,
+      openaiApiKey: undefined,
+      openaiBaseUrl: undefined,
+      openaiProviderConfig: {},
+      config: undefined,
+      authOnlyEnabled: false,
+      readSessionAuthPolicy: () => ({
+        profileName: null,
+        bucketPrompt: undefined,
+        bucketDelay: undefined,
+        interactiveTimeoutMs: undefined,
+        noBrowser: true,
+        authOnly: false,
+      }),
+    },
+  );
+  // The browser-launch fail-closed test guard already suppresses browser
+  // launches under `bun test`, so the headless branch is exercised directly.
+  await expect(manager.authenticate(name, 'default')).rejects.toThrow(
+    /requires a browser on this machine/,
+  );
+});

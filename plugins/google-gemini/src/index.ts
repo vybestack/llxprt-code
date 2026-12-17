@@ -87,7 +87,10 @@ export const llxprtRuntimePlugin = {
     {
       providerId: 'google-ai-plan',
       createProvider: (entry, context) => {
-        const provider = new GooglePlanProvider(context.oauthManager);
+        const provider = new GooglePlanProvider(
+          context.oauthManager,
+          context.readSessionAuthPolicy,
+        );
         bindProviderAliasIdentity(provider, entry.alias);
         return provider;
       },
@@ -107,7 +110,10 @@ export const llxprtRuntimePlugin = {
     {
       providerId: ANTIGRAVITY,
       createProvider: (entry, context) => {
-        const provider = new AntigravityProvider(context.oauthManager);
+        const provider = new AntigravityProvider(
+          context.oauthManager,
+          context.readSessionAuthPolicy,
+        );
         bindProviderAliasIdentity(provider, entry.alias);
         return provider;
       },

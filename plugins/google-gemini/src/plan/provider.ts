@@ -12,6 +12,7 @@ import type {
   OAuthManager,
   OAuthProvider,
   OAuthToken,
+  SessionAuthPolicy,
 } from '@vybestack/llxprt-code-providers/auth.js';
 import {
   BaseProvider,
@@ -46,7 +47,10 @@ function planToken(token: OAuthToken): PlanToken {
 class PlanOAuth implements OAuthProvider {
   readonly name = PLAN;
   private bucket = 'default';
-  constructor(private readonly manager: OAuthManager) {}
+  constructor(
+    private readonly manager: OAuthManager,
+    private readonly readSessionAuthPolicy?: () => SessionAuthPolicy,
+  ) {}
 
   setAuthContext(context: { bucket?: string }): void {
     this.bucket = context.bucket ?? 'default';
@@ -55,9 +59,11 @@ class PlanOAuth implements OAuthProvider {
   async initiateAuth(signal?: AbortSignal): Promise<PlanToken> {
     const bucket = this.bucket;
     return signIn(async (url) => {
-      if (this.manager.isBrowserDisabled() || !shouldLaunchBrowser())
+      if (this.browserUnavailable())
         throw new Error(
-          'Google plan login requires an interactive browser on this machine',
+          'Google plan login requires a browser on this machine. Run it from ' +
+            'a session that can open one (for example, the desktop session ' +
+            'this credential was created in).',
         );
       const profile = await this.manager.getBrowserProfileAssociation(
         PLAN,
@@ -65,6 +71,11 @@ class PlanOAuth implements OAuthProvider {
       );
       await openBrowserSecurely(url, profile ?? undefined);
     }, signal);
+  }
+
+  private browserUnavailable(): boolean {
+    if (this.readSessionAuthPolicy?.().noBrowser === true) return true;
+    return this.manager.isBrowserDisabled() || !shouldLaunchBrowser();
   }
 
   getToken(): Promise<OAuthToken | null> {
@@ -84,7 +95,10 @@ class PlanOAuth implements OAuthProvider {
 }
 
 export class GooglePlanProvider extends BaseProvider {
-  constructor(manager: OAuthManager) {
+  constructor(
+    manager: OAuthManager,
+    readSessionAuthPolicy?: () => SessionAuthPolicy,
+  ) {
     super({
       name: PLAN,
       baseURL: 'https://generativelanguage.googleapis.com',
@@ -94,7 +108,7 @@ export class GooglePlanProvider extends BaseProvider {
       envKeyNames: [],
     });
     if (!manager.getProvider(PLAN))
-      manager.registerProvider(new PlanOAuth(manager));
+      manager.registerProvider(new PlanOAuth(manager, readSessionAuthPolicy));
   }
 
   protected override supportsOAuth(): boolean {
