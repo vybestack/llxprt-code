@@ -44,7 +44,7 @@ export interface ProviderFactoryContext {
   readonly openaiApiKey: string | undefined;
   readonly openaiBaseUrl: string | undefined;
   readonly openaiProviderConfig: IProviderConfig;
-  readonly oauthManager: unknown;
+  readonly oauthManager: import('@vybestack/llxprt-code-providers/auth.js').OAuthManager;
   readonly config: Config | undefined;
   readonly authOnlyEnabled: boolean;
 }

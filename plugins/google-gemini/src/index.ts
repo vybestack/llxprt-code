@@ -20,6 +20,8 @@
  * this package does not re-export them.
  */
 import { GeminiProvider } from './gemini/GeminiProvider.js';
+import { GooglePlanProvider, NEON, PLAN } from './plan/provider.js';
+import { AntigravityProvider, NEON as AG_NEON, ANTIGRAVITY } from './antigravity/provider.js';
 import {
   bindAliasMediaTransportCapabilities,
   bindProviderAliasIdentity,
@@ -78,6 +80,46 @@ export const llxprtRuntimePlugin = {
             'base-url': 'https://generativelanguage.googleapis.com',
             defaultModel: 'gemini-2.5-pro',
             apiKeyEnv: 'GEMINI_API_KEY',
+          },
+        },
+      ],
+    },
+    {
+      providerId: 'google-ai-plan',
+      createProvider: (entry, context) => {
+        const provider = new GooglePlanProvider(context.oauthManager);
+        bindProviderAliasIdentity(provider, entry.alias);
+        return provider;
+      },
+      builtinAliases: [
+        {
+          alias: 'google-ai-plan',
+          config: {
+            name: PLAN,
+            baseProvider: PLAN,
+            'base-url': 'https://generativelanguage.googleapis.com',
+            description: 'Google AI subscription (OAuth only)',
+            defaultModel: NEON,
+          },
+        },
+      ],
+    },
+    {
+      providerId: ANTIGRAVITY,
+      createProvider: (entry, context) => {
+        const provider = new AntigravityProvider(context.oauthManager);
+        bindProviderAliasIdentity(provider, entry.alias);
+        return provider;
+      },
+      builtinAliases: [
+        {
+          alias: ANTIGRAVITY,
+          config: {
+            name: ANTIGRAVITY,
+            baseProvider: ANTIGRAVITY,
+            'base-url': 'https://daily-cloudcode-pa.googleapis.com',
+            description: 'Google Antigravity (OAuth only)',
+            defaultModel: AG_NEON,
           },
         },
       ],
