@@ -10,6 +10,7 @@ import type { NormalizedGenerateChatOptions } from '@vybestack/llxprt-code-provi
 import {
   buildGeminiTools,
   convertToGeminiContents,
+  prepareContentsWithSignatures,
 } from '../gemini/geminiRequestBuilding.js';
 import {
   bestEffortDump,
@@ -338,7 +339,10 @@ export async function* generateAntigravity(
   // The catalog only serves effort-suffixed ids; the bare default maps to high.
   const wireModel =
     model === 'gemini-4-neon' ? 'gemini-4-neon-high' : model;
-  const contents = convertToGeminiContents(options.contents, wireModel, limits);
+  const contents = prepareContentsWithSignatures(
+    convertToGeminiContents(options.contents, wireModel, limits),
+    reasoning.stripFromContext,
+  );
   const generationConfig: Record<string, unknown> = {};
   if (typeof invocation.modelParams.temperature === 'number') {
     generationConfig.temperature = invocation.modelParams.temperature;
