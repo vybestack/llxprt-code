@@ -12,6 +12,12 @@ import {
   convertToGeminiContents,
 } from '../gemini/geminiRequestBuilding.js';
 import {
+  bestEffortDump,
+  dumpSDKRequestContext,
+  dumpSDKResponseContext,
+  shouldDumpSDKContext,
+} from '@vybestack/llxprt-code-providers/utils/dumpSDKContext.js';
+import {
   extractReasoningConfig,
   mapReasoningEffortToThinkingLevel,
 } from '../gemini/geminiReasoningConfig.js';
@@ -307,6 +313,15 @@ export async function* generateAntigravity(
   const { invocation } = options;
   invocation.signal?.throwIfAborted();
   const invocationFetch = invocation.fetch;
+  const dumpMode = invocation.ephemerals.dumpcontext as
+    | 'now'
+    | 'status'
+    | 'on'
+    | 'error'
+    | 'off'
+    | undefined;
+  const shouldDumpSuccess = shouldDumpSDKContext(dumpMode, false);
+  const shouldDumpError = shouldDumpSDKContext(dumpMode, true);
   const project = await ensureProject(
     token,
     invocationFetch,
@@ -353,6 +368,27 @@ export async function* generateAntigravity(
     project,
     request,
   };
+  const dumpEndpoint = '/v1internal:streamGenerateContent?alt=sse';
+  const dumpRequestHeaders: Record<string, string> = {
+    'content-type': 'application/json',
+    'user-agent': USER_AGENT,
+  };
+  let requestDumpBaseId: string | undefined;
+  if (shouldDumpSuccess) {
+    const requestDump = await bestEffortDump(
+      'request',
+      'google-antigravity',
+      () =>
+        dumpSDKRequestContext(
+          'google-antigravity',
+          dumpEndpoint,
+          JSON.parse(JSON.stringify(baseEnvelope)),
+          ENDPOINTS[0],
+          { headers: dumpRequestHeaders, transport: { type: 'http' } },
+        ),
+    );
+    requestDumpBaseId = requestDump?.baseId;
+  }
 
   let response: Response | undefined;
   let lastStatus = 0;
@@ -394,9 +430,51 @@ export async function* generateAntigravity(
     if (response || lastStatus !== 404) break;
   }
   if (!response) {
+    if (shouldDumpError) {
+      await bestEffortDump(
+        'error',
+        'google-antigravity',
+        () =>
+          dumpSDKRequestContext(
+            'google-antigravity',
+            dumpEndpoint,
+            JSON.parse(JSON.stringify(baseEnvelope)),
+            ENDPOINTS[0],
+            { headers: dumpRequestHeaders, transport: { type: 'http' } },
+          ).then(async (requestDump) =>
+            dumpSDKResponseContext(
+              requestDump.baseId,
+              'google-antigravity',
+              { error: `Antigravity: inference failed (${lastStatus})` },
+              true,
+            ),
+          ),
+      );
+    }
     throw new Error(`Antigravity: inference failed (${lastStatus})`);
   }
   if (!response.body) {
+    if (shouldDumpError) {
+      await bestEffortDump(
+        'error',
+        'google-antigravity',
+        () =>
+          dumpSDKRequestContext(
+            'google-antigravity',
+            dumpEndpoint,
+            JSON.parse(JSON.stringify(baseEnvelope)),
+            ENDPOINTS[0],
+            { headers: dumpRequestHeaders, transport: { type: 'http' } },
+          ).then(async (requestDump) =>
+            dumpSDKResponseContext(
+              requestDump.baseId,
+              'google-antigravity',
+              { error: 'Antigravity: empty response body' },
+              true,
+            ),
+          ),
+      );
+    }
     throw new Error('Antigravity: empty response body');
   }
   const reader = response.body.getReader();
@@ -405,6 +483,8 @@ export async function* generateAntigravity(
   const thought = createThoughtAccumulator();
   const toolCalls: Array<{ id: string; name: string; parameters: unknown }> =
     [];
+  const dumpedChunks: unknown[] = [];
+  const dumpChunks = shouldDumpSuccess && requestDumpBaseId !== undefined;
   let finishReason: CanonicalFinishReason | undefined;
   let usage: UsageInfo | undefined;
   try {
@@ -426,6 +506,9 @@ export async function* generateAntigravity(
           chunk = JSON.parse(json);
         } catch {
           continue;
+        }
+        if (dumpChunks) {
+          dumpedChunks.push(chunk);
         }
         if (!isRecord(chunk)) continue;
         const inlineError = chunk.error;
@@ -489,6 +572,19 @@ export async function* generateAntigravity(
     }
   } finally {
     reader.releaseLock();
+  }
+  if (dumpChunks) {
+    await bestEffortDump(
+      'response',
+      'google-antigravity',
+      () =>
+        dumpSDKResponseContext(
+          requestDumpBaseId,
+          'google-antigravity',
+          { streaming: true, chunks: dumpedChunks, completed: true },
+          false,
+        ),
+    );
   }
   if (toolCalls.length > 0) {
     yield {
