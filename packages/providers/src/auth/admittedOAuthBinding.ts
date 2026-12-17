@@ -121,9 +121,15 @@ export interface BucketRequestSession {
   }): Promise<void>;
   /**
    * Moves past a slot whose credential could not be read, without a send.
-   * Resolves false when no unvisited slot remains.
+   * The next slot may be one this request already sent on that failed only
+   * transiently. Resolves false when no slot is left to try.
    */
   skipUnreadableSlot(context: FailoverContext): Promise<boolean>;
+  /**
+   * Rejects when stored credentials exist where this process cannot read
+   * them, e.g. a macOS keychain locked to an SSH session.
+   */
+  confirmCredentialsReadable(): Promise<void>;
 }
 
 export interface BucketRequestRecovery {

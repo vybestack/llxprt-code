@@ -73,6 +73,7 @@ import {
   recordCurrentSlotSuccess,
   recordSlotQuotaExhaustion,
   skipUnreadableSlot,
+  explainMissingCredentials,
   slotFailoverThreshold,
   type AdmittedRecovery,
   type RecoveryLimits,
@@ -775,11 +776,16 @@ export class RetryOrchestrator implements IProvider {
     if (await skipUnreadableSlot(recovery, error, authRetryTimeoutMs, signal)) {
       return { type: 'continue' };
     }
+    const lastError = await explainMissingCredentials(
+      recovery,
+      error as Error,
+      bucketFailoverHandler.readFailoverReasons?.() ?? {},
+    );
     return {
       type: 'throw',
       error: this.createAllBucketsExhaustedError(
         bucketFailoverHandler,
-        error as Error,
+        lastError,
         request.options.runtimeKind,
       ),
     };

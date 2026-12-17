@@ -9,13 +9,14 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DebugLogger } from '@vybestack/llxprt-code-core/debug/DebugLogger.js';
 import { Storage } from '@vybestack/llxprt-code-storage';
+import { MAX_QUOTA_WINDOW_MS } from '../utils/quotaExhaustion.js';
 
 const logger = new DebugLogger('llxprt:oauth:slot-cooldowns');
 
 /**
  * A slot that answered with a usage-window rejection and cannot serve again
  * before its reset. `scope` is `account` when the whole account is out, or a
- * model family (`opus`, `sonnet`, `fable`) when only that family's window is.
+ * model family (`opus`, `sonnet`) when only that family's window is.
  */
 export interface SlotCooldown {
   readonly provider: string;
@@ -52,11 +53,23 @@ export interface SlotCooldownStore {
 
 export const ACCOUNT_COOLDOWN_SCOPE = 'account';
 
+/**
+ * Claims known to bind one model family. Any other claim, including ones not
+ * seen yet, benches the whole account: treating a family window as
+ * account-wide only reorders buckets, while the reverse sends requests back
+ * to an exhausted bucket.
+ */
 const FAMILY_BY_CLAIM: Readonly<Record<string, string>> = {
   seven_day_opus: 'opus',
   seven_day_sonnet: 'sonnet',
-  seven_day_overage_included: 'fable',
 };
+
+/**
+ * Writes to one cooldown file from this process, chained so a
+ * read-modify-write cannot drop another's entry. Other processes may still
+ * interleave; the file is advisory and a lost entry costs one rejected send.
+ */
+const writeQueues = new Map<string, Promise<void>>();
 
 /** The part of the account a usage-window claim binds. */
 export function cooldownScopeForClaim(claim: string | undefined): string {
@@ -114,10 +127,13 @@ export class FileSlotCooldownStore implements SlotCooldownStore {
   }
 
   async record(cooldown: SlotCooldown): Promise<void> {
-    const kept = (await this.readLive()).filter(
-      (entry) => !sameSlotScope(entry, cooldown),
-    );
-    await this.write([...kept, cooldown]);
+    if (cooldown.resetAtMs <= this.now()) return;
+    await this.serialized(async () => {
+      const kept = (await this.readLive()).filter(
+        (entry) => !sameSlotScope(entry, cooldown),
+      );
+      await this.write([...kept, cooldown]);
+    });
   }
 
   async clearServed(served: SlotServedClearance): Promise<void> {
@@ -139,9 +155,24 @@ export class FileSlotCooldownStore implements SlotCooldownStore {
   private async removeWhere(
     matches: (entry: SlotCooldown) => boolean,
   ): Promise<void> {
-    const entries = await this.readLive();
-    const kept = entries.filter((entry) => !matches(entry));
-    if (kept.length !== entries.length) await this.write(kept);
+    await this.serialized(async () => {
+      const entries = await this.readLive();
+      const kept = entries.filter((entry) => !matches(entry));
+      if (kept.length !== entries.length) await this.write(kept);
+    });
+  }
+
+  private async serialized(update: () => Promise<void>): Promise<void> {
+    const previous = writeQueues.get(this.filePath) ?? Promise.resolve();
+    const next = previous.then(update);
+    const settled = next.catch(() => undefined);
+    writeQueues.set(this.filePath, settled);
+    try {
+      await next;
+    } finally {
+      if (writeQueues.get(this.filePath) === settled)
+        writeQueues.delete(this.filePath);
+    }
   }
 
   private async readLive(): Promise<SlotCooldown[]> {
@@ -160,7 +191,13 @@ export class FileSlotCooldownStore implements SlotCooldownStore {
     }
     try {
       const parsed: unknown = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.filter(isSlotCooldown) : [];
+      if (!Array.isArray(parsed)) return [];
+      // The file is shared input: a reset no window could reach is capped.
+      const latestReset = this.now() + MAX_QUOTA_WINDOW_MS;
+      return parsed.filter(isSlotCooldown).map((entry) => ({
+        ...entry,
+        resetAtMs: Math.min(entry.resetAtMs, latestReset),
+      }));
     } catch (error) {
       logger.debug(() => `Ignoring unreadable slot cooldown file: ${error}`);
       return [];

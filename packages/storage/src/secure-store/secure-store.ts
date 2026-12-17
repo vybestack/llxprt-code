@@ -738,7 +738,7 @@ export class SecureStore {
         const creds = await findCredentialsConfirmingEmpty(
           (service) => findCredentials.call(adapter, service),
           this.serviceName,
-          this.KEYRING_NULL_CONFIRMATION_READS,
+          options?.strict === true ? this.KEYRING_NULL_CONFIRMATION_READS : 0,
         );
         this.addKeyringAccounts(keys, creds);
       } catch (error) {

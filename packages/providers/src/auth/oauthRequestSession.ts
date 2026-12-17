@@ -33,6 +33,7 @@ export interface OAuthRequestSessionDeps {
   /** The model this request targets, which scopes per-model cooldowns. */
   readonly model: string | undefined;
   readonly now: () => number;
+  readonly assertCredentialsReadable: () => Promise<void>;
 }
 
 /**
@@ -113,5 +114,9 @@ export class OAuthRequestSession implements BucketRequestSession {
 
   async skipUnreadableSlot(context: FailoverContext): Promise<boolean> {
     return (await this.deps.handler?.tryFailover(context)) ?? false;
+  }
+
+  confirmCredentialsReadable(): Promise<void> {
+    return this.deps.assertCredentialsReadable();
   }
 }

@@ -6,10 +6,11 @@
 
 /**
  * Issue #4162: a session whose macOS keychain is locked to it (an SSH login)
- * reads every keychain credential as absent. An `{all}` request that finds no
- * credential at all must say the keychain is locked, not that nothing is
- * stored. A bucket that is readable (from the encrypted fallback) must still
- * serve. The real KeyringTokenStore and SecureStore are used; only the OS
+ * reads every keychain credential as absent. A request that finds no
+ * credential in any bucket must say the keychain is locked, not that nothing
+ * is stored or that the user should log in. A bucket that is readable (from
+ * the encrypted fallback) must still serve, and listing buckets stays a plain
+ * listing. The real KeyringTokenStore and SecureStore are used; only the OS
  * keyring adapter is replaced.
  */
 
@@ -49,10 +50,18 @@ async function lockedHarness(
   storedSlots: readonly string[],
   opus?: MemberSpec,
 ): Promise<RoutingHarness> {
+  return harnessWithKeychain(storedSlots, keychainLockedToSession(), opus);
+}
+
+async function harnessWithKeychain(
+  storedSlots: readonly string[],
+  keychain: KeyringAdapter,
+  opus?: MemberSpec,
+): Promise<RoutingHarness> {
   const secureStore = new SecureStore('llxprt-code-oauth', {
     fallbackDir: path.join(dir, 'fallback'),
     lockDir: path.join(dir, 'credential-locks'),
-    keyringLoader: async () => keychainLockedToSession(),
+    keyringLoader: async () => keychain,
     fallbackPolicy: 'allow',
     machineSecretLoader: async () => Buffer.alloc(32, 3),
     detectSessionLockedKeychain: true,
@@ -97,6 +106,43 @@ describe('issue #4162 OS keychain locked to the session', () => {
     expect(String(result.error)).toMatch(LOCKED_REMEDIATION);
     expect(String(result.error)).not.toMatch(/No OAuth credentials are stored/);
     expect(harness.network.trace()).toStrictEqual([]);
+  });
+
+  it('fails an ordered-bucket request with no readable credential with the unlock remediation', async () => {
+    const harness = await lockedHarness([]);
+
+    const result = await runRequest(
+      harness.standaloneOpus(),
+      standaloneOptions(harness),
+    );
+
+    expect(String(result.error)).toMatch(LOCKED_REMEDIATION);
+    expect(harness.network.trace()).toStrictEqual([]);
+    expect(harness.issuer.initiateAuthCalls).toBe(0);
+  });
+
+  it('keeps the login advice when the keychain is reachable and simply empty', async () => {
+    const reachableEmpty: KeyringAdapter = {
+      getPassword: async () => null,
+      setPassword: async () => undefined,
+      deletePassword: async () => false,
+      findCredentials: async () => [],
+    };
+    const harness = await harnessWithKeychain([], reachableEmpty);
+
+    const result = await runRequest(
+      harness.standaloneOpus(),
+      standaloneOptions(harness),
+    );
+
+    expect(String(result.error)).not.toMatch(LOCKED_REMEDIATION);
+    expect(String(result.error)).toMatch(/\/auth claudecode login/);
+  });
+
+  it('lists no buckets for a provider without credentials instead of failing', async () => {
+    const harness = await lockedHarness([]);
+
+    expect(await harness.oauth.listBuckets('codex')).toStrictEqual([]);
   });
 
   it('still serves from a bucket readable through the encrypted fallback', async () => {

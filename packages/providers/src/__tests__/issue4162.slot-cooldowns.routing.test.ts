@@ -24,7 +24,10 @@ import {
   runRequest,
 } from './helpers/issue4149-routing-harness.js';
 import { SUBSCRIPTION_RESET_SECONDS } from './helpers/issue4162-fixtures.js';
-import { FileSlotCooldownStore } from '../auth/oauthSlotCooldowns.js';
+import {
+  FileSlotCooldownStore,
+  cooldownScopeForClaim,
+} from '../auth/oauthSlotCooldowns.js';
 
 const SONNET_MODEL = 'claude-sonnet-4-20250514';
 
@@ -180,5 +183,73 @@ describe('issue #4162 quota cooldowns shared between processes', () => {
       },
     ]);
     expect(JSON.stringify(saved)).not.toContain(SLOT_TOKENS.a ?? '');
+  });
+});
+
+describe('issue #4162 cooldown file', () => {
+  afterEach(removeTempDirs);
+
+  const HOUR_MS = 60 * 60 * 1000;
+
+  function cooldown(slot: string, resetAtMs: number) {
+    return {
+      provider: 'claudecode',
+      slot,
+      scope: 'account',
+      resetAtMs,
+      recordedAtMs: Date.now(),
+    };
+  }
+
+  it('keeps both entries when two requests in one process record at once', async () => {
+    const file = await cooldownFile();
+    const first = new FileSlotCooldownStore(file);
+    const second = new FileSlotCooldownStore(file);
+
+    await Promise.all([
+      first.record(cooldown('a', Date.now() + HOUR_MS)),
+      second.record(cooldown('b', Date.now() + HOUR_MS)),
+    ]);
+
+    const slots = (await first.read('claudecode')).map((entry) => entry.slot);
+    expect(slots.sort()).toStrictEqual(['a', 'b']);
+  });
+
+  it('does not write a cooldown whose window has already reset', async () => {
+    const file = await cooldownFile();
+
+    await new FileSlotCooldownStore(file).record(
+      cooldown('a', Date.now() - 1_000),
+    );
+
+    await expect(readFile(file, 'utf8')).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
+  });
+
+  it('caps a reset in the shared file that no usage window could reach', async () => {
+    const file = await cooldownFile();
+    const nowMs = Date.now();
+    await writeFile(
+      file,
+      JSON.stringify([cooldown('a', nowMs + 365 * 24 * HOUR_MS)]),
+    );
+
+    const [entry] = await new FileSlotCooldownStore(file, () => nowMs).read(
+      'claudecode',
+    );
+
+    expect(entry.resetAtMs).toBe(nowMs + 8 * 24 * HOUR_MS);
+  });
+
+  it.each([
+    ['seven_day_opus', 'opus'],
+    ['seven_day_sonnet', 'sonnet'],
+    ['seven_day', 'account'],
+    ['five_hour', 'account'],
+    ['seven_day_overage_included', 'account'],
+    [undefined, 'account'],
+  ])('scopes the %s claim to %s', (claim, scope) => {
+    expect(cooldownScopeForClaim(claim)).toBe(scope);
   });
 });

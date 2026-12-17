@@ -88,7 +88,7 @@ export function isQuotaExhaustionError(error: unknown): boolean {
 }
 
 /** The longest usage window (a week) plus a day of clock slack. */
-const MAX_QUOTA_WINDOW_MS = 8 * 24 * 60 * 60 * 1000;
+export const MAX_QUOTA_WINDOW_MS = 8 * 24 * 60 * 60 * 1000;
 
 /** Which usage window a quota rejection names, and when it ends. */
 export interface QuotaExhaustionWindow {
