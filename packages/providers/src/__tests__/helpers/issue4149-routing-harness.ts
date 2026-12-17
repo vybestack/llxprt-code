@@ -877,6 +877,11 @@ export class RoutingHarness {
       readonly promptCaching?: 'off' | '24h';
       readonly metadata?: Record<string, unknown>;
       readonly resolved?: { readonly model: string; readonly baseURL: string };
+      /**
+       * The model chosen by the session's invocation policy alone, with no
+       * resolved model on the request, so the provider picks it at send time.
+       */
+      readonly sendModel?: string;
     } = {},
   ): GenerateChatOptions {
     const runtime = createProviderRuntimeContext({
@@ -895,9 +900,12 @@ export class RoutingHarness {
         'prompt-caching': overrides.promptCaching ?? 'off',
         retries: overrides.retries ?? 6,
         retrywait: 0,
+        ...(overrides.sendModel === undefined
+          ? {}
+          : { model: overrides.sendModel }),
       },
     });
-    return createProviderCallOptions({
+    const options = createProviderCallOptions({
       providerName,
       contents: [
         { speaker: 'human', blocks: [{ type: 'text', text: 'hello' }] },
@@ -912,6 +920,9 @@ export class RoutingHarness {
         baseURL: ANTHROPIC_ORIGIN,
       },
     });
+    if (overrides.sendModel === undefined) return options;
+    const { model: _model, ...resolved } = options.resolved ?? {};
+    return { ...options, resolved };
   }
 }
 

@@ -43,23 +43,43 @@ export function getDelayDuration(error: unknown, defaultDelay: number): number {
  * (absent — use default backoff) from `0` (server said retry now).
  */
 export function getRetryAfterDelayMs(error: unknown): number | undefined {
+  const reported = parseRetryAfter(error);
+  if (reported === undefined) return undefined;
+  return reported.form === 'delta-seconds'
+    ? Math.min(reported.ms, MAX_RETRY_AFTER_MS)
+    : reported.ms;
+}
+
+/**
+ * The Retry-After interval exactly as the provider sent it, without the
+ * sleep cap. For recording how long a credential is out, not for sleeping.
+ */
+export function getReportedRetryAfterMs(error: unknown): number | undefined {
+  return parseRetryAfter(error)?.ms;
+}
+
+function parseRetryAfter(
+  error: unknown,
+): { form: 'delta-seconds' | 'http-date'; ms: number } | undefined {
   const retryAfter = readErrorResponseHeader(error, 'retry-after');
-  if (retryAfter !== undefined && retryAfter !== '') {
-    const trimmed = retryAfter.trim();
-    // RFC 9110 delta-seconds is 1*DIGIT: the whole value must be digits.
-    // Partial prefixes ('5seconds'), fractions ('1.5'), and signed values
-    // ('-1') are not delta-seconds. Lenient date parsers would accept such
-    // junk as ancient dates, so only attempt the HTTP-date form when the
-    // value contains letters (every HTTP-date has alphabetic month/day
-    // tokens).
-    if (/^\d+$/.test(trimmed)) {
-      return Math.min(Number(trimmed) * 1000, MAX_RETRY_AFTER_MS);
-    }
-    if (/[a-zA-Z]/.test(trimmed)) {
-      const date = new Date(trimmed);
-      if (!isNaN(date.getTime())) {
-        return Math.max(0, date.getTime() - Date.now());
-      }
+  if (retryAfter === undefined || retryAfter === '') return undefined;
+  const trimmed = retryAfter.trim();
+  // RFC 9110 delta-seconds is 1*DIGIT: the whole value must be digits.
+  // Partial prefixes ('5seconds'), fractions ('1.5'), and signed values
+  // ('-1') are not delta-seconds. Lenient date parsers would accept such
+  // junk as ancient dates, so only attempt the HTTP-date form when the
+  // value contains letters (every HTTP-date has alphabetic month/day
+  // tokens).
+  if (/^\d+$/.test(trimmed)) {
+    return { form: 'delta-seconds', ms: Number(trimmed) * 1000 };
+  }
+  if (/[a-zA-Z]/.test(trimmed)) {
+    const date = new Date(trimmed);
+    if (!isNaN(date.getTime())) {
+      return {
+        form: 'http-date',
+        ms: Math.max(0, date.getTime() - Date.now()),
+      };
     }
   }
   return undefined;

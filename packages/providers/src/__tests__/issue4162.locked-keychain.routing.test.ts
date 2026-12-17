@@ -121,6 +121,22 @@ describe('issue #4162 OS keychain locked to the session', () => {
     expect(harness.issuer.initiateAuthCalls).toBe(0);
   });
 
+  it('fails a single-bucket load-balancer member with no readable credential with the unlock remediation', async () => {
+    const harness = await lockedHarness([], { name: 'opus', buckets: ['a'] });
+    const lb = harness.registerLoadBalancer('failover', [
+      harness.opusSubProfile(),
+      harness.opusSubProfile({ name: 'opus-b', buckets: ['b'] }),
+    ]);
+
+    const result = await runRequest(
+      lb,
+      harness.requestOptions('load-balancer'),
+    );
+
+    expect(String(result.error)).toMatch(LOCKED_REMEDIATION);
+    expect(harness.network.trace()).toStrictEqual([]);
+  });
+
   it('keeps the login advice when the keychain is reachable and simply empty', async () => {
     const reachableEmpty: KeyringAdapter = {
       getPassword: async () => null,

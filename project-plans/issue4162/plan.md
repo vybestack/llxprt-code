@@ -117,7 +117,7 @@ The review passed with no HIGH findings. Fixed in response:
   - every visited bucket reporting `no-token`, in `explainMissingCredentials` on the `AllBucketsExhausted` path.
   That second point covers the reported ordered-bucket SSH symptom (`claudius: no-token - default: no-token`). It is on the request-failure path, so explicit `/auth login` and `logout` are not affected. The store side is the optional `TokenStore.assertCredentialsReadable()`.
 - `seven_day_overage_included` and any other unknown claim bench the whole account. Only `seven_day_opus` and `seven_day_sonnet` are family scopes.
-- Cooldown file writes from one process are serialised per file, so concurrent records no longer drop each other. A record whose reset has already passed is not written, and a reset read from the shared file is capped at 8 days.
+- Cooldown file writes through one store are serialised, so concurrent requests on one OAuth manager no longer drop each other's record. The queue and the keychain-locked flag are instance state, not module state, so the runtime-boundary audit needs no new baseline entries. A record whose reset has already passed is not written, and a reset read from the shared file is capped at 8 days.
 - The empty-listing re-read applies only to strict (OAuth) listings.
 - The docs state that a success clears only the records that applied to the served model, and give the Windows path.
 - The revisit delay test asserts a bounded positive delay rather than the jitter band.
@@ -128,6 +128,21 @@ Deferred:
 - `/provider claudecode` over SSH still offers a login. The session flag is not cleared if the keychain becomes readable later in the same process.
 - `slotCooldowns` stays on the OAuth manager's runtime dependency bag, which already carries the cache-invalidation hook.
 - There is no harness test of `/auth switch` clearing a cooldown.
+
+## CI and CodeRabbit (PR #4163)
+
+The runtime-boundary audit rejected two new pieces of module-level state: the cooldown write queue and the keychain-locked session flag. Both now live on their instances (`FileSlotCooldownStore`, `SecureStore`), and `keyring-session-state.ts` matches `main` again.
+
+CodeRabbit findings addressed:
+
+- Claim-to-family lookup uses a `Map`, so `constructor` and `__proto__` claims bench the whole account rather than resolving to inherited properties.
+- Recording a cooldown for a scope that is already out keeps the later reset. A five-hour rejection inside a weekly window no longer shortens the bench. Only a served request or an explicit switch clears it early.
+- A Retry-After fallback is persisted uncapped (`getReportedRetryAfterMs`), then capped at 8 days. The five-minute cap stays on retry sleeps, and `getRetryAfterDelayMs` behaves exactly as before.
+- The keychain probe is shared only while in flight. A keychain locked after an earlier passing check is detected once the availability cache expires.
+- A single-bucket load-balancer member with no readable credential also gets the unlock remediation (`dispatchBoundWithoutRecovery`).
+- Admission model: `ProviderManager`'s `runtimeNormalizer` fills `resolved.model` from the invocation policy before any provider runs, and fails if it cannot. The admission fallback is reached only by direct provider calls. A routing test sends with the model from the session policy alone and confirms it is admitted as that model.
+
+Not changed: there is no cross-process lock on the cooldown file. It is advisory. A lost record costs one immediate 429 from the dead bucket, which records it again; with phase B there is no wait. A lock would add a lock-file failure mode to every rejection.
 
 ## Out of scope
 

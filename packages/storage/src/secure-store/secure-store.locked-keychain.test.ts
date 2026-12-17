@@ -15,7 +15,14 @@
  * keyring off, as before.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
+import {
+  describe,
+  it,
+  expect,
+  beforeEach,
+  afterEach,
+  setSystemTime,
+} from 'bun:test';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
@@ -98,7 +105,31 @@ describe('issue #4162 keychain locked to the session', () => {
     await expect(check).rejects.toThrow(/security unlock-keychain/);
   });
 
-  it('probes the keychain at most once per store', async () => {
+  it('notices a keychain that became locked after an earlier check passed', async () => {
+    let locked = false;
+    const keychain: KeyringAdapter = {
+      getPassword: async () => null,
+      setPassword: async () => {
+        if (locked) throw new Error(INTERACTION_NOT_ALLOWED);
+      },
+      deletePassword: async () => true,
+      findCredentials: async () => [],
+    };
+    const store = createStore(dir, keychain);
+    await store.assertKeychainReachable();
+
+    locked = true;
+    setSystemTime(new Date(Date.now() + 2 * 60_000));
+    try {
+      await expect(store.assertKeychainReachable()).rejects.toMatchObject({
+        code: 'LOCKED',
+      });
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  it('reuses a recent probe instead of writing to the keychain again', async () => {
     const keychain = refusingKeychain(INTERACTION_NOT_ALLOWED);
     const store = createStore(dir, keychain);
     await store.assertKeychainReachable().catch(() => undefined);

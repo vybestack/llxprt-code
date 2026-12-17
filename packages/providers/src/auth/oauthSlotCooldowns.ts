@@ -59,22 +59,15 @@ export const ACCOUNT_COOLDOWN_SCOPE = 'account';
  * account-wide only reorders buckets, while the reverse sends requests back
  * to an exhausted bucket.
  */
-const FAMILY_BY_CLAIM: Readonly<Record<string, string>> = {
-  seven_day_opus: 'opus',
-  seven_day_sonnet: 'sonnet',
-};
-
-/**
- * Writes to one cooldown file from this process, chained so a
- * read-modify-write cannot drop another's entry. Other processes may still
- * interleave; the file is advisory and a lost entry costs one rejected send.
- */
-const writeQueues = new Map<string, Promise<void>>();
+const FAMILY_BY_CLAIM: ReadonlyMap<string, string> = new Map([
+  ['seven_day_opus', 'opus'],
+  ['seven_day_sonnet', 'sonnet'],
+]);
 
 /** The part of the account a usage-window claim binds. */
 export function cooldownScopeForClaim(claim: string | undefined): string {
   return (
-    (claim === undefined ? undefined : FAMILY_BY_CLAIM[claim]) ??
+    (claim === undefined ? undefined : FAMILY_BY_CLAIM.get(claim)) ??
     ACCOUNT_COOLDOWN_SCOPE
   );
 }
@@ -114,6 +107,8 @@ function isSlotCooldown(value: unknown): value is SlotCooldown {
  * logged rather than failing the request that tried to record it.
  */
 export class FileSlotCooldownStore implements SlotCooldownStore {
+  private writeTail: Promise<void> = Promise.resolve();
+
   constructor(
     private readonly filePath: string,
     private readonly now: () => number = Date.now,
@@ -126,12 +121,20 @@ export class FileSlotCooldownStore implements SlotCooldownStore {
     );
   }
 
+  /**
+   * Records that the slot is out for this scope. When the scope is already
+   * out, the later reset wins: a shorter window rejecting later (a 5-hour
+   * limit inside a weekly one) does not shorten the bench. Only a served
+   * request or an explicit switch clears it early.
+   */
   async record(cooldown: SlotCooldown): Promise<void> {
     if (cooldown.resetAtMs <= this.now()) return;
     await this.serialized(async () => {
-      const kept = (await this.readLive()).filter(
-        (entry) => !sameSlotScope(entry, cooldown),
-      );
+      const live = await this.readLive();
+      const existing = live.find((entry) => sameSlotScope(entry, cooldown));
+      if (existing !== undefined && existing.resetAtMs >= cooldown.resetAtMs)
+        return;
+      const kept = live.filter((entry) => !sameSlotScope(entry, cooldown));
       await this.write([...kept, cooldown]);
     });
   }
@@ -162,17 +165,15 @@ export class FileSlotCooldownStore implements SlotCooldownStore {
     });
   }
 
-  private async serialized(update: () => Promise<void>): Promise<void> {
-    const previous = writeQueues.get(this.filePath) ?? Promise.resolve();
-    const next = previous.then(update);
-    const settled = next.catch(() => undefined);
-    writeQueues.set(this.filePath, settled);
-    try {
-      await next;
-    } finally {
-      if (writeQueues.get(this.filePath) === settled)
-        writeQueues.delete(this.filePath);
-    }
+  /**
+   * Chains this store's read-modify-writes so concurrent requests cannot drop
+   * each other's entry. Other stores and processes may still interleave; the
+   * file is advisory and a lost entry costs one rejected send.
+   */
+  private serialized(update: () => Promise<void>): Promise<void> {
+    const next = this.writeTail.then(update);
+    this.writeTail = next.catch(() => undefined);
+    return next;
   }
 
   private async readLive(): Promise<SlotCooldown[]> {

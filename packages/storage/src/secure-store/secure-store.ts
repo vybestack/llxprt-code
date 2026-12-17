@@ -40,11 +40,11 @@ import {
   setKeyringLogger,
 } from './default-keyring-adapter.js';
 import {
-  isOsKeyringLockedToSession,
   isOsKeyringSessionDisabled,
   noteKeyringError,
 } from './keyring-session-state.js';
 import { CredentialWriteLock } from './credential-write-lock.js';
+import { isInteractionNotAllowedError } from './classify-error.js';
 import {
   createKeychainLockedError,
   findCredentialsConfirmingEmpty,
@@ -152,6 +152,8 @@ export class SecureStore {
   private keyringLoadAttempted = false;
   private probeCache: { available: boolean; timestamp: number } | null = null;
   private sessionLockProbe: Promise<void> | undefined;
+  /** Set when a probe write was refused because the keychain is locked to this session. */
+  private keychainLockedToSession = false;
   private readonly detectSessionLockedKeychain: boolean;
   private readonly PROBE_TTL_MS = 60000;
   private consecutiveKeyringFailures = 0;
@@ -434,6 +436,7 @@ export class SecureStore {
       return probeOk;
     } catch (error) {
       const code = noteKeyringError(error);
+      this.keychainLockedToSession ||= isInteractionNotAllowedError(error);
       const msg = error instanceof Error ? error.message : String(error);
       this.logger.debug(() => `[probe] keyring probe failed: ${msg}`);
       if (code === 'TIMEOUT') {
@@ -639,21 +642,22 @@ export class SecureStore {
    * Throws LOCKED when the macOS keychain is locked to this session (an SSH
    * login), for a caller that found no credential at all and would otherwise
    * report that none is stored (#4162). The binding reports such a keychain
-   * as empty (#3067), so one availability probe per store settles it. Only
-   * macOS has this state; elsewhere no probe runs and nothing is thrown.
+   * as empty (#3067), so an availability probe settles it. Only a probe in
+   * flight is shared, since the keychain can be locked or unlocked later; the
+   * availability cache limits keychain writes. Only macOS has this state.
    */
   async assertKeychainReachable(): Promise<void> {
     if (!this.detectSessionLockedKeychain) return;
-    if (!isOsKeyringLockedToSession()) {
-      this.sessionLockProbe ??= this.probeForSessionLock();
-      await this.sessionLockProbe;
-    }
-    if (isOsKeyringLockedToSession()) throw createKeychainLockedError();
+    this.sessionLockProbe ??= this.probeForSessionLock().finally(() => {
+      this.sessionLockProbe = undefined;
+    });
+    await this.sessionLockProbe;
+    if (this.keychainLockedToSession) throw createKeychainLockedError();
   }
 
+  /** Without a keyring backend the probe reports unavailable without a write. */
   private async probeForSessionLock(): Promise<void> {
-    if ((await this.getKeyring()) === null) return;
-    await this.isKeychainAvailable();
+    if (await this.isKeychainAvailable()) this.keychainLockedToSession = false;
   }
 
   // ─── CRUD: delete() ──────────────────────────────────────────────────────
