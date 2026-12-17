@@ -4,6 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { describe, expect, it } from 'bun:test';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createRuntimeInvocationContext } from '@vybestack/llxprt-code-core/runtime/RuntimeInvocationContext.js';
 import type { IContent } from '@vybestack/llxprt-code-core/services/history/IContent.js';
 import type { NormalizedGenerateChatOptions } from '@vybestack/llxprt-code-providers/BaseProvider.js';
@@ -17,6 +20,7 @@ const human: IContent = {
 function optionsFor(
   fetchImpl: (url: string, init: RequestInit | undefined) => Promise<Response>,
   model = 'gemini-4-neon-high',
+  ephemeralsSnapshot: Record<string, unknown> = {},
 ): NormalizedGenerateChatOptions {
   return {
     contents: [human],
@@ -30,7 +34,7 @@ function optionsFor(
     invocation: createRuntimeInvocationContext({
       providerName: 'google-antigravity',
       runtimeId: 'test',
-      ephemeralsSnapshot: {},
+      ephemeralsSnapshot,
       fetch: async (url, init) =>
         fetchImpl(
           typeof url === 'string' ? url : url instanceof URL ? url.href : url.url,
@@ -428,6 +432,48 @@ describe('antigravity inference', () => {
         : sse({ error: { code: 400, message: 'bad envelope' } }),
     );
     await expect(collect(options)).rejects.toThrow(/bad envelope/);
+  });
+
+  it('writes linked request and response dumps when dumpcontext is on', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'antigravity-dump-'));
+    process.env.LLXPRT_CACHE_HOME = dir;
+    try {
+      const options = optionsFor(
+        async (url) => {
+          if (url.includes('loadCodeAssist')) return project();
+          return sse(done);
+        },
+        'gemini-4-neon-high',
+        { dumpcontext: 'on' },
+      );
+      await collect(options);
+      const files = readdirSync(join(dir, 'dumps'));
+      const requestFiles = files.filter((name) =>
+        name.endsWith('-request.json'),
+      );
+      const responseFiles = files.filter((name) =>
+        name.endsWith('-response.json'),
+      );
+      expect(requestFiles).toHaveLength(1);
+      expect(responseFiles).toHaveLength(1);
+      const request = JSON.parse(
+        readFileSync(join(dir, 'dumps', requestFiles[0]!), 'utf8'),
+      );
+      expect(request.provider).toBe('google-antigravity');
+      expect(request.request.url).toContain('streamGenerateContent');
+      expect(request.request.method).toBe('POST');
+      // The bearer token must never reach a dump file.
+      expect(JSON.stringify(request.request.headers)).not.toContain('Bearer');
+      const response = JSON.parse(
+        readFileSync(join(dir, 'dumps', responseFiles[0]!), 'utf8'),
+      );
+      expect(response.response.body.streaming).toBe(true);
+      expect(response.response.body.completed).toBe(true);
+      expect(response.response.body.chunks).toHaveLength(1);
+    } finally {
+      delete process.env.LLXPRT_CACHE_HOME;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('avoids starting an aborted operation', async () => {
