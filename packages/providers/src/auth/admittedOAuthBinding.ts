@@ -93,6 +93,8 @@ export interface BucketRequestAdmission {
   /** Shared per-request record. Replays and nested layers present the same key. */
   readonly requestKey: object;
   readonly binding?: AdmittedOAuthBinding;
+  /** The model the request targets; a per-model quota window only binds that family. */
+  readonly model?: string;
 }
 
 /** Slot recovery for one logical request against one member or standalone scope. */
@@ -104,8 +106,19 @@ export interface BucketRequestSession {
   currentSlot(): string;
   unvisitedAlternativeCount(): number;
   bindAttempt(): BoundOAuthAttempt;
-  /** Records the slot that completed service. Older requests cannot replace newer ones. */
-  recordSuccess(): void;
+  /**
+   * Records the slot that completed service. Older requests cannot replace
+   * newer ones. A slot that serves is no longer treated as out of quota.
+   */
+  recordSuccess(): Promise<void>;
+  /**
+   * Remembers that the slot of the last dispatch is out of quota until the
+   * named window resets, for this and every later request on the machine.
+   */
+  recordQuotaExhaustion(window: {
+    readonly claim?: string;
+    readonly resetAtMs: number;
+  }): Promise<void>;
   /**
    * Moves past a slot whose credential could not be read, without a send.
    * Resolves false when no unvisited slot remains.

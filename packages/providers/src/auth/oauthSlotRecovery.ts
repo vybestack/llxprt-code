@@ -21,6 +21,10 @@ import { OAuthRequestSession } from './oauthRequestSession.js';
 import type { CurrentProfileOAuthContext } from './token-profile-resolver.js';
 import { OAuthSlotPoolError } from '../errors.js';
 import { enumerateStoredSlots, listStoredSlots } from './allSlotSelection.js';
+import {
+  orderSlotsByCooldown,
+  type SlotCooldownStore,
+} from './oauthSlotCooldowns.js';
 
 export type RetryOperations = ProviderRetryOperations & BucketRequestRecovery;
 
@@ -70,6 +74,8 @@ export interface OAuthSlotRecoveryDeps {
   readCurrentProfileContext(
     providerName: string,
   ): Promise<CurrentProfileOAuthContext | undefined>;
+  /** Slots known to be out of quota until a reset, shared across processes. */
+  readonly cooldowns: SlotCooldownStore;
 }
 
 /**
@@ -115,6 +121,8 @@ export class OAuthSlotRecovery {
       },
       tryBucketFailover: async (context) =>
         (await readHandler()?.tryFailover(context)) ?? false,
+      readLastSwitchRevisited: () =>
+        readHandler()?.lastSwitchRevisited() ?? false,
       readFailoverBuckets: () => readHandler()?.getBuckets() ?? [],
       readCurrentBucket: () => readHandler()?.getCurrentBucket(),
       readFailoverReasons: () => readHandler()?.getLastFailoverReasons() ?? {},
@@ -154,6 +162,7 @@ export class OAuthSlotRecovery {
         scopeKey,
         metadata,
         binding?.selector,
+        admission.model,
       );
     } catch (error) {
       if (!(error instanceof OAuthSlotPoolError)) throw error;
@@ -217,6 +226,7 @@ export class OAuthSlotRecovery {
     scopeKey: string,
     metadata: OAuthTokenRequestMetadata | undefined,
     selector: BucketSelector | undefined,
+    model: string | undefined,
   ): Promise<OAuthRequestSession | undefined> {
     const { bucketManager } = this.deps;
     const admitted = await this.admitSlots(providerName, metadata, selector);
@@ -234,11 +244,16 @@ export class OAuthSlotRecovery {
         selector !== undefined,
       );
     }
+    const { ready, cooling } = orderSlotsByCooldown(
+      slots,
+      await this.deps.cooldowns.read(providerName),
+      model,
+    );
     const preferred = bucketManager.getSessionBucket(providerName, metadata);
     const startSlot =
-      preferred !== undefined && slots.includes(preferred)
+      preferred !== undefined && ready.includes(preferred)
         ? preferred
-        : slots[0];
+        : (ready[0] ?? cooling[0]);
     const handler =
       slots.length >= 2
         ? new BucketFailoverHandlerImpl(
@@ -246,7 +261,7 @@ export class OAuthSlotRecovery {
             providerName,
             this.deps.owner,
             metadata,
-            { requestLocalStart: startSlot },
+            { requestLocalStart: startSlot, coolingSlots: cooling },
           )
         : undefined;
     const order = bucketManager.nextWriteOrder();
@@ -269,6 +284,9 @@ export class OAuthSlotRecovery {
           writeOrder,
           metadata,
         ),
+      cooldowns: this.deps.cooldowns,
+      model,
+      now: Date.now,
     });
   }
 
@@ -328,6 +346,8 @@ export class OAuthSlotRecovery {
       bucketManager.nextWriteOrder(),
       candidates[0].metadata,
     );
+    // The user's explicit choice outranks a remembered quota rejection.
+    await this.deps.cooldowns.clear(providerName, slot);
     return { status: 'selected' };
   }
 }

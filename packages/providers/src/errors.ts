@@ -548,10 +548,12 @@ export class OAuthSlotPoolError extends Error {
     providerName: string,
     options: { readonly cause?: unknown } = {},
   ) {
+    const causeDetail =
+      options.cause instanceof Error ? ` ${options.cause.message}` : '';
     super(
       kind === 'pool-empty'
         ? `No OAuth credentials are stored for provider "${providerName}". Log in with /auth ${providerName} login <bucket> before using the all-buckets selector.`
-        : `Could not list the stored OAuth credentials for provider "${providerName}".`,
+        : `Could not list the stored OAuth credentials for provider "${providerName}".${causeDetail}`,
       options.cause === undefined ? undefined : { cause: options.cause },
     );
     this.name = 'OAuthSlotPoolError';
