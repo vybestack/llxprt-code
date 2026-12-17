@@ -10,11 +10,24 @@ import { join } from 'node:path';
 import { createRuntimeInvocationContext } from '@vybestack/llxprt-code-core/runtime/RuntimeInvocationContext.js';
 import type { IContent } from '@vybestack/llxprt-code-core/services/history/IContent.js';
 import type { NormalizedGenerateChatOptions } from '@vybestack/llxprt-code-providers/BaseProvider.js';
+import { SYNTHETIC_THOUGHT_SIGNATURE } from '../gemini/thoughtSignatures.js';
 import { generateAntigravity } from './inference.js';
 
 const human: IContent = {
   speaker: 'human',
   blocks: [{ type: 'text', text: 'Inspect it' }],
+};
+
+const modelToolCall: IContent = {
+  speaker: 'ai',
+  blocks: [
+    {
+      type: 'tool_call',
+      id: 'call_9',
+      name: 'read_file',
+      parameters: { path: 'README' },
+    },
+  ],
 };
 
 function optionsFor(
@@ -23,7 +36,7 @@ function optionsFor(
   ephemeralsSnapshot: Record<string, unknown> = {},
 ): NormalizedGenerateChatOptions {
   return {
-    contents: [human],
+    contents: [human, modelToolCall],
     metadata: {},
     systemInstruction: 'Agent prompt',
     resolved: {
@@ -134,6 +147,21 @@ describe('antigravity inference', () => {
     }, 'gemini-4-neon');
     await collect(options, 'user', 'gemini-4-neon');
     expect(JSON.parse(bodies[0]).model).toBe('gemini-4-neon-high');
+  });
+
+  it('stamps a synthetic thought signature on replayed function calls', async () => {
+    const bodies: string[] = [];
+    const options = optionsFor(async (url, init) => {
+      if (url.includes('loadCodeAssist')) return project();
+      bodies.push(String(init?.body));
+      return sse(done);
+    });
+    await collect(options);
+    const contents = JSON.parse(bodies[0]).request.contents;
+    const callPart = contents
+      .flatMap((content: { parts: unknown[] }) => content.parts)
+      .find((part: { functionCall?: unknown }) => part.functionCall);
+    expect(callPart.thoughtSignature).toBe(SYNTHETIC_THOUGHT_SIGNATURE);
   });
 
   it('refuses empty credentials before transport', async () => {
