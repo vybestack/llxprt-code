@@ -226,11 +226,12 @@ export async function* dispatchBoundWithoutRecovery(
       isUnreadableSlotCredential(error)
     ) {
       const slot = recovery.currentSlot();
+      const reasons = { [slot]: unreadableSlotReason(error) };
       throw new AllBucketsExhaustedError(
         binding.providerName,
         [slot],
-        error,
-        { [slot]: unreadableSlotReason(error) },
+        await explainMissingCredentials(recovery, error, reasons),
+        reasons,
         request.options.runtimeKind,
       );
     }

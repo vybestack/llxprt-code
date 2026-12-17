@@ -115,6 +115,27 @@ describe('issue #4162 quota cooldowns shared between processes', () => {
     expect(sonnet.network.trace()).toStrictEqual(['opus/a']);
   });
 
+  it('admits a request by the model the session policy sends, not the provider default', async () => {
+    const file = await cooldownFile();
+    await exhaustSlotA(new FileSlotCooldownStore(file), 'opus-limit');
+    const sonnet = await RoutingHarness.create({
+      slotCooldowns: new FileSlotCooldownStore(file),
+    });
+
+    await runRequest(
+      sonnet.standaloneOpus(),
+      sonnet.requestOptions('claudecode', {
+        metadata: { profileId: sonnet.opusMember.name },
+        sendModel: SONNET_MODEL,
+      }),
+    );
+
+    expect(sonnet.network.trace()).toStrictEqual(['opus/a']);
+    expect(sonnet.network.opusBodies[0]).toMatchObject({
+      model: SONNET_MODEL,
+    });
+  });
+
   it('keeps an Opus cooldown when the bucket serves a Sonnet request', async () => {
     const file = await cooldownFile();
     await exhaustSlotA(new FileSlotCooldownStore(file), 'opus-limit');
@@ -201,18 +222,28 @@ describe('issue #4162 cooldown file', () => {
     };
   }
 
-  it('keeps both entries when two requests in one process record at once', async () => {
-    const file = await cooldownFile();
-    const first = new FileSlotCooldownStore(file);
-    const second = new FileSlotCooldownStore(file);
+  it('keeps both entries when two requests record through one store at once', async () => {
+    const store = new FileSlotCooldownStore(await cooldownFile());
 
     await Promise.all([
-      first.record(cooldown('a', Date.now() + HOUR_MS)),
-      second.record(cooldown('b', Date.now() + HOUR_MS)),
+      store.record(cooldown('a', Date.now() + HOUR_MS)),
+      store.record(cooldown('b', Date.now() + HOUR_MS)),
     ]);
 
-    const slots = (await first.read('claudecode')).map((entry) => entry.slot);
+    const slots = (await store.read('claudecode')).map((entry) => entry.slot);
     expect(slots.sort()).toStrictEqual(['a', 'b']);
+  });
+
+  it('keeps the later reset when a shorter window rejects the same bucket', async () => {
+    const store = new FileSlotCooldownStore(await cooldownFile());
+    const weekly = Date.now() + 72 * HOUR_MS;
+
+    await store.record(cooldown('a', weekly));
+    await store.record(cooldown('a', Date.now() + HOUR_MS));
+
+    expect(await store.read('claudecode')).toMatchObject([
+      { slot: 'a', resetAtMs: weekly },
+    ]);
   });
 
   it('does not write a cooldown whose window has already reset', async () => {
@@ -248,6 +279,8 @@ describe('issue #4162 cooldown file', () => {
     ['seven_day', 'account'],
     ['five_hour', 'account'],
     ['seven_day_overage_included', 'account'],
+    ['constructor', 'account'],
+    ['__proto__', 'account'],
     [undefined, 'account'],
   ])('scopes the %s claim to %s', (claim, scope) => {
     expect(cooldownScopeForClaim(claim)).toBe(scope);

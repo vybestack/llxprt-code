@@ -118,6 +118,17 @@ describe('readQuotaExhaustionWindow', () => {
     });
   });
 
+  it('records a long Retry-After in full rather than the five-minute sleep cap', () => {
+    const headers = {
+      'anthropic-ratelimit-unified-status': 'rejected',
+      'retry-after': '86400',
+    };
+
+    expect(readQuotaExhaustionWindow(rejection(headers), nowMs)).toStrictEqual({
+      resetAtMs: nowMs + DAY_MS,
+    });
+  });
+
   it('falls back to Retry-After when there is no subscription reset', () => {
     const headers = {
       'anthropic-ratelimit-unified-status': 'rejected',

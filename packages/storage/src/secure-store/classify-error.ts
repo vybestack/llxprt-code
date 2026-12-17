@@ -28,8 +28,8 @@ import {
  * security session, typically an SSH login or a tmux server first started
  * over SSH (issue #4162). Reads come back null from the binding; writes fail
  * with this message. It is still classified UNAVAILABLE, so reads and writes
- * degrade to the encrypted fallback exactly as before; only the session flag
- * in keyring-session-state.ts records it.
+ * degrade to the encrypted fallback exactly as before; only the availability
+ * probe in SecureStore records it.
  */
 export function isInteractionNotAllowedError(error: unknown): boolean {
   const msg = error instanceof Error ? error.message : String(error);

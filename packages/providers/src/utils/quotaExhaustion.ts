@@ -6,7 +6,7 @@
 
 import { getErrorStatus } from '@vybestack/llxprt-code-core/utils/retry.js';
 import { readAnthropicSubscriptionRejection } from './anthropicSubscriptionLimit.js';
-import { getRetryAfterDelayMs } from '../retryAfterHeader.js';
+import { getReportedRetryAfterMs } from '../retryAfterHeader.js';
 
 /**
  * OpenAI and Codex codes/types that indicate account quota exhaustion.
@@ -108,7 +108,7 @@ export function readQuotaExhaustionWindow(
 ): QuotaExhaustionWindow | undefined {
   if (!isQuotaExhaustionError(error)) return undefined;
   const subscription = readAnthropicSubscriptionRejection(error);
-  const retryAfterMs = getRetryAfterDelayMs(error);
+  const retryAfterMs = getReportedRetryAfterMs(error);
   const reportedResetAtMs =
     subscription?.resetAtMs ??
     (retryAfterMs === undefined ? undefined : nowMs + retryAfterMs);
