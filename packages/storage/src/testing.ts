@@ -6,3 +6,4 @@ export {
   STORAGE_ENV_SUBDIRECTORIES,
 } from './testing/isolateStorageRoots.js';
 export type { StorageEnvKey } from './testing/isolateStorageRoots.js';
+export { resetOsKeyringSessionForTesting } from './secure-store/keyring-session-state.js';

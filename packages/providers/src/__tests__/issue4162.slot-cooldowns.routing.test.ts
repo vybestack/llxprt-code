@@ -1,0 +1,184 @@
+/**
+ * @license
+ * Copyright 2026 Vybestack LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * Issue #4162: once a bucket answers with a usage-window rejection, every
+ * llxprt process on the machine should start on another bucket until that
+ * window resets, instead of spending a request (and a Retry-After wait) on
+ * the exhausted one first. Two harnesses that share only the cooldown file
+ * stand in for two llxprt processes.
+ */
+
+import { afterEach, describe, it, expect } from 'bun:test';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  ANTHROPIC_ORIGIN,
+  OPUS_MODEL,
+  RoutingHarness,
+  SLOT_TOKENS,
+  runRequest,
+} from './helpers/issue4149-routing-harness.js';
+import { SUBSCRIPTION_RESET_SECONDS } from './helpers/issue4162-fixtures.js';
+import { FileSlotCooldownStore } from '../auth/oauthSlotCooldowns.js';
+
+const SONNET_MODEL = 'claude-sonnet-4-20250514';
+
+const tempDirs: string[] = [];
+
+async function removeTempDirs(): Promise<void> {
+  await Promise.all(
+    tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })),
+  );
+}
+
+async function cooldownFile(): Promise<string> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'llxprt-4162-cooldowns-'));
+  tempDirs.push(dir);
+  return path.join(dir, 'slot-cooldowns.json');
+}
+
+function options(
+  harness: RoutingHarness,
+  model: string = OPUS_MODEL,
+): ReturnType<RoutingHarness['requestOptions']> {
+  return harness.requestOptions('claudecode', {
+    metadata: { profileId: harness.opusMember.name },
+    resolved: { model, baseURL: ANTHROPIC_ORIGIN },
+  });
+}
+
+/** A first process finds slot A past its window and is served by B. */
+async function exhaustSlotA(
+  store: FileSlotCooldownStore,
+  reply: 'subscription-limit' | 'opus-limit' = 'subscription-limit',
+): Promise<void> {
+  const first = await RoutingHarness.create({ slotCooldowns: store });
+  first.network.respondWith((send) =>
+    send.credential === SLOT_TOKENS.a ? reply : 'ok',
+  );
+  const result = await runRequest(first.standaloneOpus(), options(first));
+  expect(result).toStrictEqual({ text: 'opus-served' });
+  expect(first.network.trace()).toStrictEqual(['opus/a', 'opus/b']);
+}
+
+describe('issue #4162 quota cooldowns shared between processes', () => {
+  afterEach(removeTempDirs);
+
+  it('starts a new process on the live bucket while the other is out of quota', async () => {
+    const file = await cooldownFile();
+    await exhaustSlotA(new FileSlotCooldownStore(file));
+
+    const second = await RoutingHarness.create({
+      slotCooldowns: new FileSlotCooldownStore(file),
+    });
+    const result = await runRequest(second.standaloneOpus(), options(second));
+
+    expect(result).toStrictEqual({ text: 'opus-served' });
+    expect(second.network.trace()).toStrictEqual(['opus/b']);
+  });
+
+  it('starts on the first bucket again once its window has reset', async () => {
+    const file = await cooldownFile();
+    await exhaustSlotA(new FileSlotCooldownStore(file));
+
+    const afterReset = Date.now() + (SUBSCRIPTION_RESET_SECONDS + 60) * 1000;
+    const later = await RoutingHarness.create({
+      slotCooldowns: new FileSlotCooldownStore(file, () => afterReset),
+    });
+    await runRequest(later.standaloneOpus(), options(later));
+
+    expect(later.network.trace()).toStrictEqual(['opus/a']);
+  });
+
+  it('still uses a bucket for Sonnet when only its Opus window is exhausted', async () => {
+    const file = await cooldownFile();
+    await exhaustSlotA(new FileSlotCooldownStore(file), 'opus-limit');
+
+    const opus = await RoutingHarness.create({
+      slotCooldowns: new FileSlotCooldownStore(file),
+    });
+    await runRequest(opus.standaloneOpus(), options(opus));
+    const sonnet = await RoutingHarness.create({
+      slotCooldowns: new FileSlotCooldownStore(file),
+    });
+    await runRequest(sonnet.standaloneOpus(), options(sonnet, SONNET_MODEL));
+
+    expect(opus.network.trace()).toStrictEqual(['opus/b']);
+    expect(sonnet.network.trace()).toStrictEqual(['opus/a']);
+  });
+
+  it('keeps an Opus cooldown when the bucket serves a Sonnet request', async () => {
+    const file = await cooldownFile();
+    await exhaustSlotA(new FileSlotCooldownStore(file), 'opus-limit');
+    const sonnet = await RoutingHarness.create({
+      slotCooldowns: new FileSlotCooldownStore(file),
+    });
+    await runRequest(sonnet.standaloneOpus(), options(sonnet, SONNET_MODEL));
+
+    const opus = await RoutingHarness.create({
+      slotCooldowns: new FileSlotCooldownStore(file),
+    });
+    await runRequest(opus.standaloneOpus(), options(opus));
+
+    expect(sonnet.network.trace()).toStrictEqual(['opus/a']);
+    expect(opus.network.trace()).toStrictEqual(['opus/b']);
+  });
+
+  it('forgets the cooldown when the bucket serves after all', async () => {
+    const file = await cooldownFile();
+    await exhaustSlotA(new FileSlotCooldownStore(file));
+
+    const recovered = await RoutingHarness.create({
+      slotCooldowns: new FileSlotCooldownStore(file),
+    });
+    recovered.network.respondWith((send) =>
+      send.credential === SLOT_TOKENS.b ? 'payment' : 'ok',
+    );
+    const result = await runRequest(
+      recovered.standaloneOpus(),
+      options(recovered),
+    );
+
+    expect(result).toStrictEqual({ text: 'opus-served' });
+    expect(recovered.network.trace()).toStrictEqual(['opus/b', 'opus/a']);
+    expect(
+      await new FileSlotCooldownStore(file).read('claudecode'),
+    ).toStrictEqual([]);
+  });
+
+  it('serves normally when the cooldown file holds garbage', async () => {
+    const file = await cooldownFile();
+    await writeFile(file, '{ not json');
+
+    const harness = await RoutingHarness.create({
+      slotCooldowns: new FileSlotCooldownStore(file),
+    });
+    const result = await runRequest(harness.standaloneOpus(), options(harness));
+
+    expect(result).toStrictEqual({ text: 'opus-served' });
+    expect(harness.network.trace()).toStrictEqual(['opus/a']);
+  });
+
+  it('writes nothing but the slot name, scope and reset time', async () => {
+    const file = await cooldownFile();
+    await exhaustSlotA(new FileSlotCooldownStore(file));
+
+    const saved: unknown = JSON.parse(await readFile(file, 'utf8'));
+
+    expect(saved).toStrictEqual([
+      {
+        provider: 'claudecode',
+        slot: 'a',
+        scope: 'account',
+        resetAtMs: expect.any(Number),
+        recordedAtMs: expect.any(Number),
+      },
+    ]);
+    expect(JSON.stringify(saved)).not.toContain(SLOT_TOKENS.a ?? '');
+  });
+});

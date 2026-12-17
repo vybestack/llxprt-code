@@ -29,7 +29,10 @@
  */
 
 import type { SecureStoreErrorCode } from './secure-store-errors.js';
-import { classifyError } from './classify-error.js';
+import {
+  classifyError,
+  isInteractionNotAllowedError,
+} from './classify-error.js';
 
 /**
  * The cause message emitted when the OS keyring is latched unusable.
@@ -58,6 +61,14 @@ const PROD_DISABLE_OS_KEYRING_ENV = 'LLXPRT_DISABLE_OS_KEYRING';
 
 /** Latch state: set true by the first DENIED/LOCKED classification. */
 let keyringDisabled = false;
+
+/**
+ * Set when the keyring refused an operation because it is locked to this
+ * session (macOS errSecInteractionNotAllowed, issue #4162). Unlike a denial
+ * or a locked Linux collection, this means the credentials exist where this
+ * process cannot read them, so "not found" must not be trusted.
+ */
+let lockedToSession = false;
 
 /** Whether the one-time latch warning has been emitted this process. */
 let warned = false;
@@ -122,6 +133,11 @@ export function isOsKeyringSessionDisabled(): boolean {
   return keyringDisabled || disabledBySetting || isOsKeyringDisabledByEnv();
 }
 
+/** Whether a keyring operation reported the keychain locked to this session. */
+export function isOsKeyringLockedToSession(): boolean {
+  return lockedToSession;
+}
+
 /**
  * Returns whether the one-time latch warning has been emitted this process.
  * Used by tests to verify the once-per-process guarantee (R2.2).
@@ -176,6 +192,7 @@ export function markOsKeyringUnusable(code: SecureStoreErrorCode): void {
 export function noteKeyringError(error: unknown): SecureStoreErrorCode {
   const code = classifyError(error);
   if (!isSyscallError(error)) {
+    if (isInteractionNotAllowedError(error)) lockedToSession = true;
     markOsKeyringUnusable(code);
   }
   return code;
@@ -232,6 +249,7 @@ function emitOsKeyringWarning(): void {
  */
 export function resetOsKeyringSessionForTesting(): void {
   keyringDisabled = false;
+  lockedToSession = false;
   warned = false;
   disabledBySetting = false;
 }

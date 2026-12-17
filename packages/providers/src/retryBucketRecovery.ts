@@ -13,6 +13,7 @@ import {
 import type { IContent } from '@vybestack/llxprt-code-core/services/history/IContent.js';
 import type { GenerateChatOptions, IProvider } from './IProvider.js';
 import { decodeRetryFailure } from './retryFailureTaxonomy.js';
+import { readQuotaExhaustionWindow } from './utils/quotaExhaustion.js';
 import type { TransportAttemptBudget } from './transportAttemptBudget.js';
 import { raceWithAbort } from './utils/abortSignal.js';
 import {
@@ -108,6 +109,7 @@ export interface AdmittedRecovery {
 export function admitBucketRecovery(
   request: RetryRequestContext,
   binding: AdmittedOAuthBinding | undefined,
+  defaultModel?: () => string,
 ): AdmittedRecovery | Promise<AdmittedRecovery> {
   const limits = resolveRecoveryLimits(request, binding);
   const begin = request.options.beginBucketRequest;
@@ -122,9 +124,12 @@ export function admitBucketRecovery(
       rotates: binding === undefined || bindingOwnsRecovery(binding),
     };
   }
+  // Same model the send will use, so per-model cooldowns are matched.
+  const model = request.options.resolved?.model ?? defaultModel?.();
   return begin({
     requestKey: getRequestRecordKey(request.options),
     ...(binding === undefined ? {} : { binding }),
+    ...(model === undefined ? {} : { model }),
   }).then((recovery) => ({
     recovery,
     limits,
@@ -145,6 +150,7 @@ export function admitRoutedBucketRecovery(
   binding: AdmittedOAuthBinding | undefined,
   routing: RoutingTraceStore | undefined,
   revisionOwner: object,
+  defaultModel?: () => string,
 ): RoutedBucketRecovery | Promise<RoutedBucketRecovery> {
   const { options } = request;
   const beginTrace = (): RoutingRequestTrace | undefined => {
@@ -171,7 +177,7 @@ export function admitRoutedBucketRecovery(
     throw error;
   };
   try {
-    const admitted = admitBucketRecovery(request, binding);
+    const admitted = admitBucketRecovery(request, binding, defaultModel);
     if (!(admitted instanceof Promise)) return { admitted, trace: undefined };
     return admitted.then((value) => {
       const trace = value.recovery === undefined ? undefined : beginTrace();
@@ -209,7 +215,7 @@ export async function* dispatchBoundWithoutRecovery(
       : { ...request.options, oauthAttempt: recovery.bindAttempt() };
   try {
     yield* provider.generateChatCompletion(options);
-    recordCurrentSlotSuccess(request.options, recovery, binding);
+    await recordCurrentSlotSuccess(request.options, recovery, binding);
     routing?.end('success');
   } catch (error) {
     refundUnsentSlotAttempt(error, recovery, request.budget, usedBefore);
@@ -246,11 +252,11 @@ export function countsUnsentFailure(
   );
 }
 
-export function recordCurrentSlotSuccess(
+export async function recordCurrentSlotSuccess(
   options: GenerateChatOptions,
   recovery: BucketRequestSession | undefined,
   binding: AdmittedOAuthBinding | undefined,
-): void {
+): Promise<void> {
   if (recovery === undefined) return;
   try {
     options.modelParameters?.route?.assertCurrent?.();
@@ -258,7 +264,24 @@ export function recordCurrentSlotSuccess(
   } catch {
     return;
   }
-  recovery.recordSuccess();
+  await recovery.recordSuccess();
+}
+
+/**
+ * A slot that answered with a usage-window rejection is remembered until the
+ * window resets, so later requests, in this process or another, try it last.
+ */
+export async function recordSlotQuotaExhaustion(
+  error: unknown,
+  recovery: BucketRequestSession | undefined,
+): Promise<void> {
+  if (recovery === undefined) return;
+  const window = readQuotaExhaustionWindow(error);
+  if (window?.resetAtMs === undefined) return;
+  await recovery.recordQuotaExhaustion({
+    claim: window.claim,
+    resetAtMs: window.resetAtMs,
+  });
 }
 
 function debitSend(budget: TransportAttemptBudget): void {

@@ -46,6 +46,11 @@ import { readFixtureSessionAuthPolicy } from '../../auth/__tests__/session-auth-
 import { bindProviderAliasIdentity } from '../../composition/aliasProviderFactory.js';
 import type { GenerateChatOptions, IProvider } from '../../IProvider.js';
 import { installBorrowedConfigSettings } from './session-settings-owner-fixture.js';
+import type { SlotCooldownStore } from '../../auth/oauthSlotCooldowns.js';
+import {
+  harnessSlotCooldowns,
+  subscriptionLimitResponse,
+} from './issue4162-fixtures.js';
 
 export const OPUS_MODEL = 'claude-opus-4-20250514';
 export const GPT_MODEL = 'gpt-4.1';
@@ -101,7 +106,10 @@ export type WireReply =
   | 'payment'
   | 'unauthorized'
   | 'bad-request'
-  | 'stream-then-drop';
+  | 'stream-then-drop'
+  | 'subscription-limit'
+  | 'opus-limit'
+  | 'connection-error';
 
 export type WireScript = (
   send: WireSend,
@@ -188,7 +196,13 @@ export const FOUR_PERCENT_LEFT_HEADERS: Readonly<Record<string, string>> = {
 
 type RejectionReply = Exclude<
   WireReply,
-  'ok' | 'stream-ok' | 'stream-then-drop' | 'codex-usage-limit'
+  | 'ok'
+  | 'stream-ok'
+  | 'stream-then-drop'
+  | 'codex-usage-limit'
+  | 'subscription-limit'
+  | 'opus-limit'
+  | 'connection-error'
 >;
 
 const REJECTION_STATUS: Readonly<Record<RejectionReply, number>> = {
@@ -402,6 +416,11 @@ export class FakeNetwork {
         this.opusBodies.push(await input.clone().json());
     }
     const reply = await this.script(send, this.sends.length);
+    if (reply === 'connection-error')
+      throw new TypeError('fixture: connect ECONNRESET');
+    if (reply === 'subscription-limit') return subscriptionLimitResponse();
+    if (reply === 'opus-limit')
+      return subscriptionLimitResponse('seven_day_opus');
     if (reply === 'stream-then-drop') return opusStream('drop');
     if (reply === 'stream-ok') return opusStream('complete');
     if (reply === 'codex-usage-limit') return codexResponse(true);
@@ -569,6 +588,8 @@ export interface HarnessOptions {
   readonly storedSlots?: readonly string[];
   /** The issuer renews a rejected credential on refresh. Defaults to false. */
   readonly renewOnRefresh?: boolean;
+  /** Shared quota cooldowns. Defaults to a store private to this harness. */
+  readonly slotCooldowns?: SlotCooldownStore;
 }
 
 const DEFAULT_OPUS: MemberSpec = { name: 'opus', buckets: ['a', 'b'] };
@@ -585,6 +606,7 @@ export class RoutingHarness {
   readonly tokenStore = new FixtureTokenStore();
   readonly issuer: NoBrowserOAuthProvider;
   readonly opusMember: MemberSpec;
+  readonly slotCooldowns: SlotCooldownStore;
   private readonly streaming: boolean;
   private readonly credentialStore: TokenStore;
   private readonly profiles = new Map<string, Profile>();
@@ -610,7 +632,9 @@ export class RoutingHarness {
       fixtureOwnsSettings(this.config, this.settings),
     );
     this.credentialStore = options.credentialStore ?? this.tokenStore;
+    this.slotCooldowns = options.slotCooldowns ?? harnessSlotCooldowns();
     this.oauth = new OAuthManager(this.credentialStore, undefined, {
+      slotCooldowns: this.slotCooldowns,
       readSessionAuthPolicy: readFixtureSessionAuthPolicy(this.settings),
       profileReads: {
         loadProfile: async (name: string): Promise<Profile> => {

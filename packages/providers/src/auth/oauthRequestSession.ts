@@ -9,6 +9,10 @@ import type { OAuthToken } from './types.js';
 import type { BucketFailoverHandlerImpl } from './BucketFailoverHandlerImpl.js';
 import type { BucketRequestSession } from './admittedOAuthBinding.js';
 import type { BoundOAuthAttempt } from './oauthAttemptBinding.js';
+import {
+  cooldownScopeForClaim,
+  type SlotCooldownStore,
+} from './oauthSlotCooldowns.js';
 
 export interface OAuthRequestSessionDeps {
   readonly owner: object;
@@ -24,6 +28,11 @@ export interface OAuthRequestSessionDeps {
   /** Orders this request's completion write against newer writes. */
   readonly order: number;
   readonly recordStartingSlot: (slot: string, order: number) => boolean;
+  /** Shared memory of slots that are out of quota until a known time. */
+  readonly cooldowns: SlotCooldownStore;
+  /** The model this request targets, which scopes per-model cooldowns. */
+  readonly model: string | undefined;
+  readonly now: () => number;
 }
 
 /**
@@ -33,9 +42,11 @@ export interface OAuthRequestSessionDeps {
  */
 export class OAuthRequestSession implements BucketRequestSession {
   private dispatchedSlot: string;
+  private readonly admittedAtMs: number;
 
   constructor(private readonly deps: OAuthRequestSessionDeps) {
     this.dispatchedSlot = deps.startSlot;
+    this.admittedAtMs = deps.now();
   }
 
   get slotCount(): number {
@@ -77,8 +88,27 @@ export class OAuthRequestSession implements BucketRequestSession {
     return this.deps.readToken(this.currentSlot());
   }
 
-  recordSuccess(): void {
+  async recordSuccess(): Promise<void> {
     this.deps.recordStartingSlot(this.dispatchedSlot, this.deps.order);
+    await this.deps.cooldowns.clearServed({
+      provider: this.deps.providerName,
+      slot: this.dispatchedSlot,
+      model: this.deps.model,
+      admittedAtMs: this.admittedAtMs,
+    });
+  }
+
+  async recordQuotaExhaustion(window: {
+    readonly claim?: string;
+    readonly resetAtMs: number;
+  }): Promise<void> {
+    await this.deps.cooldowns.record({
+      provider: this.deps.providerName,
+      slot: this.dispatchedSlot,
+      scope: cooldownScopeForClaim(window.claim),
+      resetAtMs: window.resetAtMs,
+      recordedAtMs: this.deps.now(),
+    });
   }
 
   async skipUnreadableSlot(context: FailoverContext): Promise<boolean> {

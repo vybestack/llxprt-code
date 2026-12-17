@@ -71,6 +71,7 @@ import {
   isUnreadableSlotCredential,
   refundUnsentSlotAttempt,
   recordCurrentSlotSuccess,
+  recordSlotQuotaExhaustion,
   skipUnreadableSlot,
   slotFailoverThreshold,
   type AdmittedRecovery,
@@ -97,6 +98,8 @@ import type { TransportAttemptBudget } from './transportAttemptBudget.js';
 import {
   attemptBucketFailover,
   bucketRejectionReason,
+  isCredentialSpecificReason,
+  consumeSwitchedSendDelay,
   shouldFailoverNow,
 } from './retryFailoverLogic.js';
 import { decideCommittedFailure } from './retryCommitGate.js';
@@ -104,7 +107,7 @@ import {
   createRetriesExhaustedError,
   throwIfEmptyStreamExhaustsBudget,
 } from './retryExhaustion.js';
-import { getDelayDuration, decideRetryOrThrow } from './retryDelayPolicy.js';
+import { decideRetryOrThrow } from './retryDelayPolicy.js';
 import { getAttemptLifecycleObserver } from './logging/attemptLifecycle.js';
 import type { AttemptStatus } from './logging/attemptLifecycle.js';
 import { AttemptNotificationContext } from './retryAttemptNotifier.js';
@@ -123,6 +126,7 @@ function selectBucketRetryOperations(
 ): ProviderRetryOperations {
   return {
     tryBucketFailover: operations.tryBucketFailover,
+    readLastSwitchRevisited: operations.readLastSwitchRevisited,
     readFailoverBuckets: operations.readFailoverBuckets,
     readFailoverReasons: operations.readFailoverReasons,
     resetBucketSession: operations.resetBucketSession,
@@ -357,6 +361,7 @@ export class RetryOrchestrator implements IProvider {
       binding,
       this.routing,
       this,
+      () => this.getDefaultModel(),
     );
     const { admitted, trace } =
       pending instanceof Promise ? await pending : pending;
@@ -510,7 +515,7 @@ export class RetryOrchestrator implements IProvider {
     );
     resetRetryErrorCounters(retryState);
     bucketFailoverHandler.resetBucketSession?.();
-    recordCurrentSlotSuccess(attemptOptions, recovery, binding);
+    await recordCurrentSlotSuccess(attemptOptions, recovery, binding);
   }
 
   /**
@@ -661,6 +666,7 @@ export class RetryOrchestrator implements IProvider {
     const { status: errorStatus, category, ...f } = classification;
     this.observeProviderError(options, error, errorStatus, category);
     this.recordRetryClassification(classification, state, maxAttempts);
+    await recordSlotQuotaExhaustion(error, recovery);
 
     const shouldAttemptRefreshRetry = await this.maybeRefreshAuth(
       f.isAuthError,
@@ -799,6 +805,7 @@ export class RetryOrchestrator implements IProvider {
     signal: AbortSignal | undefined,
     request: RetryRequestContext,
   ): Promise<{ type: 'throw'; error: unknown } | { type: 'continue' }> {
+    const reason = bucketRejectionReason(error);
     const failoverResult = await attemptBucketFailover(
       errorStatus,
       is429,
@@ -809,13 +816,20 @@ export class RetryOrchestrator implements IProvider {
       authRetryTimeoutMs,
       signal,
       this.logger,
-      bucketRejectionReason(error),
+      reason,
     );
     if (failoverResult === 'continue') {
-      const ms = getDelayDuration(error, state.currentDelay);
-      await delay(ms, signal);
-      request.recordWait(ms);
-      this.config.trackThrottleWaitTime(ms);
+      const ms = consumeSwitchedSendDelay(
+        bucketFailoverHandler,
+        state,
+        { error, credentialSpecific: isCredentialSpecificReason(reason) },
+        this.config.maxDelayMs,
+      );
+      if (ms > 0) {
+        await delay(ms, signal);
+        request.recordWait(ms);
+        this.config.trackThrottleWaitTime(ms);
+      }
       return { type: 'continue' };
     }
     return {

@@ -13,6 +13,8 @@
  * helpers without forming an import cycle.
  */
 
+import { readErrorResponseHeader } from './errorResponseHeaders.js';
+
 /** Maximum allowable Retry-After delay (5 minutes) to prevent stalling. */
 export const MAX_RETRY_AFTER_MS = 300_000;
 
@@ -33,46 +35,6 @@ export function getDelayDuration(error: unknown, defaultDelay: number): number {
 }
 
 /**
- * Extracts the raw Retry-After value from the header shapes real SDK errors
- * expose. Checks, in order:
- *
- * 1. top-level `error.headers` — Anthropic SDK APIError (Fetch `Headers`)
- * 2. `error.response.headers` — OpenAI SDK APIError (Fetch `Headers` or plain)
- * 3. plain header objects at either position
- *
- * `Headers` instances are read via `get()` (case-insensitive); plain objects
- * are probed case-insensitively for the `retry-after` key.
- */
-function readRetryAfterHeader(error: unknown): string | undefined {
-  if (typeof error !== 'object' || error === null) return undefined;
-  const candidate = error as {
-    headers?: unknown;
-    response?: { headers?: unknown };
-  };
-  const headerObjects = [candidate.headers, candidate.response?.headers];
-  for (const headers of headerObjects) {
-    const value = readHeader(headers);
-    if (value !== undefined) return value;
-  }
-  return undefined;
-}
-
-function readHeader(headers: unknown): string | undefined {
-  if (typeof headers !== 'object' || headers === null) return undefined;
-  if (typeof (headers as Headers).get === 'function') {
-    return (headers as Headers).get('retry-after') ?? undefined;
-  }
-  const entry = Object.entries(headers as Record<string, unknown>).find(
-    ([key]) => key.toLowerCase() === 'retry-after',
-  );
-  if (entry === undefined) return undefined;
-  const value = entry[1];
-  return typeof value === 'string' || typeof value === 'number'
-    ? String(value)
-    : undefined;
-}
-
-/**
  * Extracts Retry-After delay from error headers.
  *
  * @returns The normalized delay in ms (>= 0; `0` for an explicit
@@ -81,7 +43,7 @@ function readHeader(headers: unknown): string | undefined {
  * (absent — use default backoff) from `0` (server said retry now).
  */
 export function getRetryAfterDelayMs(error: unknown): number | undefined {
-  const retryAfter = readRetryAfterHeader(error);
+  const retryAfter = readErrorResponseHeader(error, 'retry-after');
   if (retryAfter !== undefined && retryAfter !== '') {
     const trimmed = retryAfter.trim();
     // RFC 9110 delta-seconds is 1*DIGIT: the whole value must be digits.

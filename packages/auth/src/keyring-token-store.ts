@@ -646,10 +646,13 @@ export class KeyringTokenStore implements TokenStore {
     this.validateName(provider, 'provider');
     const allKeys = await this.secureStore.list({ strict: true });
     const prefix = `${provider}:`;
-    return allKeys
+    const buckets = allKeys
       .filter((key) => key.startsWith(prefix))
       .map((key) => key.slice(prefix.length))
       .sort();
+    if (buckets.length === 0)
+      await this.secureStore.assertKeychainReachable?.();
+    return buckets;
   }
 
   async getBucketStats(
