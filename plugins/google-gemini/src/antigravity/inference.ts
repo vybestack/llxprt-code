@@ -170,6 +170,83 @@ function isThought(part: unknown): boolean {
   return isRecord(part) && part.thought === true;
 }
 
+/**
+ * A part that carries no payload at all is not part of any lifecycle: some
+ * responses end thought streams with bare `{}` parts and those must not
+ * close an open thought.
+ */
+function isEmptyPart(part: unknown): boolean {
+  if (!isRecord(part)) return true;
+  return (
+    typeof part.text !== 'string' &&
+    typeof part.thoughtSignature !== 'string' &&
+    typeof part.thought_signature !== 'string' &&
+    !isRecord(part.functionCall)
+  );
+}
+
+/**
+ * Accumulates streamed thinking deltas into one block lifecycle.
+ *
+ * Antigravity streams thought parts as `part.thought === true` deltas with a
+ * `thoughtSignature` that may arrive on any (or the final) delta of a block.
+ * Each lifecycle is stamped with a stable `streamId` so the core
+ * consolidation boundary and the CLI thought state can merge incremental
+ * updates in place instead of appending duplicates. A thought lifecycle ends
+ * when a non-thought part (text or function call) arrives; the next thought
+ * part opens a new lifecycle.
+ */
+interface ThoughtAccumulator {
+  thoughts: string[];
+  streamId: string | undefined;
+  streamIdCounter: number;
+  signature: string | undefined;
+  open: boolean;
+  openLifecycle(): void;
+  /** Snapshot of the open lifecycle, `delta` or `complete` per `status`. */
+  snapshot(status: 'delta' | 'complete'): IContent | undefined;
+  close(): void;
+}
+
+function createThoughtAccumulator(): ThoughtAccumulator {
+  return {
+    thoughts: [],
+    streamId: undefined,
+    streamIdCounter: 0,
+    signature: undefined,
+    open: false,
+    openLifecycle() {
+      if (this.open) return;
+      this.open = true;
+      this.streamIdCounter += 1;
+      this.streamId = `antigravity-thought-${this.streamIdCounter}`;
+    },
+    snapshot(status) {
+      if (!this.open || this.thoughts.length === 0) return undefined;
+      return {
+        speaker: 'ai' as const,
+        blocks: [
+          {
+            type: 'thinking' as const,
+            thought: this.thoughts.join(''),
+            ...(this.streamId !== undefined ? { streamId: this.streamId } : {}),
+            ...(this.signature !== undefined ? { signature: this.signature } : {}),
+            sourceField: 'thought',
+            streamStatus: status,
+            isHidden: false,
+          },
+        ],
+      };
+    },
+    close() {
+      this.thoughts = [];
+      this.streamId = undefined;
+      this.signature = undefined;
+      this.open = false;
+    },
+  };
+}
+
 interface UsageInfo {
   promptTokens: number;
   completionTokens: number;
@@ -236,7 +313,11 @@ export async function* generateAntigravity(
     invocation.signal,
   );
   const reasoning = extractReasoningConfig(options);
-  const thinkingLevel = mapReasoningEffortToThinkingLevel(reasoning.effort);
+  // The model id carries the served thinking level; a bare id gets the
+  // default high effort. An explicit reasoning effort still wins.
+  const thinkingLevel =
+    mapReasoningEffortToThinkingLevel(reasoning.effort) ??
+    (model === 'gemini-4-neon-high' ? 'HIGH' : undefined);
   const tools = buildGeminiTools(options.tools);
   const limits = parseOutputLimits(invocation.ephemerals);
   // The catalog only serves effort-suffixed ids; the bare default maps to high.
@@ -251,7 +332,9 @@ export async function* generateAntigravity(
     generationConfig.maxOutputTokens = invocation.modelParams.maxOutputTokens;
   }
   if (thinkingLevel) {
-    generationConfig.thinkingConfig = { thinkingLevel };
+    // includeThoughts is what makes the endpoint stream thought parts at all;
+    // without it every reply is signature-only and no thinking ever renders.
+    generationConfig.thinkingConfig = { thinkingLevel, includeThoughts: true };
   }
   const request: Record<string, unknown> = {
     contents,
@@ -319,7 +402,7 @@ export async function* generateAntigravity(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-  const thoughts: string[] = [];
+  const thought = createThoughtAccumulator();
   const toolCalls: Array<{ id: string; name: string; parameters: unknown }> =
     [];
   let finishReason: CanonicalFinishReason | undefined;
@@ -363,25 +446,26 @@ export async function* generateAntigravity(
             const content = candidate.content;
             if (isRecord(content) && Array.isArray(content.parts)) {
               for (const part of content.parts) {
+                if (isEmptyPart(part)) continue;
                 const signature = extractThoughtSignature(part);
                 const text = extractText(part);
                 if (isThought(part)) {
-                  if (text) thoughts.push(text);
-                  if (signature) {
-                    yield {
-                      speaker: 'ai',
-                      blocks: [
-                        {
-                          type: 'thinking',
-                          thought: text ?? '',
-                          signature,
-                          sourceField: 'thought',
-                        },
-                      ],
-                    };
+                  // A thought cannot interleave with visible text inside one
+                  // block; any prior lifecycle was closed by its non-thought
+                  // part. Extend (or open) the current thought stream.
+                  thought.openLifecycle();
+                  if (text) thought.thoughts.push(text);
+                  if (signature !== undefined) thought.signature = signature;
+                  const delta = thought.snapshot('delta');
+                  if (delta) yield delta;
+                } else {
+                  // Any non-thought part completes the open thought lifecycle.
+                  const complete = thought.snapshot('complete');
+                  if (complete) yield complete;
+                  thought.close();
+                  if (text) {
+                    yield { speaker: 'ai', blocks: [{ type: 'text', text }] };
                   }
-                } else if (text) {
-                  yield { speaker: 'ai', blocks: [{ type: 'text', text }] };
                 }
                 const call = extractFunctionCall(part);
                 if (call) {
@@ -418,18 +502,9 @@ export async function* generateAntigravity(
     };
     if (!finishReason) finishReason = 'tool_calls';
   }
-  if (thoughts.length > 0 && !finishReason) {
-    yield {
-      speaker: 'ai',
-      blocks: [
-        {
-          type: 'thinking',
-          thought: thoughts.join(''),
-          sourceField: 'thought',
-        },
-      ],
-    };
-  }
+  // A stream that ends mid-thought closes its final lifecycle as complete.
+  const trailing = thought.snapshot('complete');
+  if (trailing) yield trailing;
   yield {
     speaker: 'ai',
     blocks: [],

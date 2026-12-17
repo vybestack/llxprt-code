@@ -236,13 +236,133 @@ describe('antigravity inference', () => {
           {
             type: 'thinking',
             thought: 'Reasoning about it',
+            streamId: 'antigravity-thought-1',
+            streamStatus: 'delta',
             signature: 'sig-1',
+          },
+        ],
+      },
+      {
+        blocks: [
+          {
+            type: 'thinking',
+            thought: 'Reasoning about it',
+            streamId: 'antigravity-thought-1',
+            streamStatus: 'complete',
           },
         ],
       },
       { blocks: [{ type: 'text', text: 'Answer' }] },
       { metadata: { finishReason: 'stop' } },
     ]);
+  });
+
+  it('merges incremental thought deltas under one stream id', async () => {
+    const deltas = {
+      response: {
+        candidates: [
+          {
+            content: {
+              role: 'model',
+              parts: [
+                { text: 'First ', thought: true },
+                { text: 'second', thought: true, thoughtSignature: 'sig-9' },
+              ],
+            },
+          },
+          {
+            content: { role: 'model', parts: [{ text: 'Done.' }] },
+            finishReason: 'STOP',
+          },
+        ],
+      },
+    };
+    const options = optionsFor(async (url) =>
+      url.includes('loadCodeAssist') ? project() : sse(deltas),
+    );
+    const chunks = await collect(options);
+    const thinking = chunks.flatMap((chunk) =>
+      chunk.blocks.filter((block) => block.type === 'thinking'),
+    );
+    expect(thinking).toMatchObject([
+      {
+        thought: 'First ',
+        streamId: 'antigravity-thought-1',
+        streamStatus: 'delta',
+      },
+      {
+        thought: 'First second',
+        streamId: 'antigravity-thought-1',
+        streamStatus: 'delta',
+        signature: 'sig-9',
+      },
+      {
+        thought: 'First second',
+        streamId: 'antigravity-thought-1',
+        streamStatus: 'complete',
+      },
+    ]);
+  });
+
+  it('opens a new thought lifecycle after visible text', async () => {
+    const interleaved = {
+      response: {
+        candidates: [
+          {
+            content: {
+              role: 'model',
+              parts: [
+                { text: 'think1', thought: true },
+                { text: 'visible' },
+                { text: 'think2', thought: true },
+              ],
+            },
+          },
+        ],
+      },
+    };
+    const options = optionsFor(async (url) =>
+      url.includes('loadCodeAssist') ? project() : sse(interleaved),
+    );
+    const chunks = await collect(options);
+    expect(chunks).toMatchObject([
+      {
+        blocks: [
+          { type: 'thinking', streamId: 'antigravity-thought-1', streamStatus: 'delta' },
+        ],
+      },
+      {
+        blocks: [
+          { type: 'thinking', thought: 'think1', streamStatus: 'complete' },
+        ],
+      },
+      { blocks: [{ type: 'text', text: 'visible' }] },
+      {
+        blocks: [
+          { type: 'thinking', streamId: 'antigravity-thought-2', streamStatus: 'delta' },
+        ],
+      },
+      {
+        blocks: [
+          { type: 'thinking', thought: 'think2', streamStatus: 'complete' },
+        ],
+      },
+      { metadata: { finishReason: 'stop' } },
+    ]);
+  });
+
+  it('requests thought summaries on the wire', async () => {
+    const bodies: string[] = [];
+    const options = optionsFor(async (url, init) => {
+      if (url.includes('loadCodeAssist')) return project();
+      bodies.push(String(init?.body));
+      return sse(done);
+    });
+    await collect(options);
+    expect(JSON.parse(bodies[0]).request.generationConfig.thinkingConfig).toEqual({
+      thinkingLevel: 'HIGH',
+      includeThoughts: true,
+    });
   });
 
   it('retries a transient 404 with a fresh request id and succeeds', async () => {
