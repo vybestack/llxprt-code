@@ -303,6 +303,28 @@ function unreadableSlotReason(
     : (failure ?? 'no-token');
 }
 
+/**
+ * The request found no credential in any slot it tried. When the store
+ * cannot be read from this process (a macOS keychain locked to an SSH
+ * session), that is the error to report instead of "log in".
+ */
+export async function explainMissingCredentials(
+  recovery: BucketRequestSession,
+  error: Error,
+  reasons: Readonly<Record<string, string>>,
+): Promise<Error> {
+  const everySlotMissing =
+    unreadableSlotReason(error) === 'no-token' &&
+    Object.values(reasons).every((reason) => reason === 'no-token');
+  if (!everySlotMissing) return error;
+  try {
+    await recovery.confirmCredentialsReadable();
+    return error;
+  } catch (storeError) {
+    return storeError instanceof Error ? storeError : error;
+  }
+}
+
 /** Moves past a slot whose credential cannot be read; false when none remain. */
 export function skipUnreadableSlot(
   recovery: BucketRequestSession,

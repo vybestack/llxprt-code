@@ -329,6 +329,9 @@ export class OAuthManager implements BucketFailoverOAuthManagerLike {
           this.profileReads,
         ),
       listStoredBuckets: (name) => this.listBuckets(name),
+      assertCredentialsReadable: async () => {
+        await this.tokenStore.assertCredentialsReadable?.();
+      },
       getToken: (name, metadata) => this.getToken(name, metadata),
       readAttemptToken: (name, slot) =>
         this.foreground.accept((signal) =>

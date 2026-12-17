@@ -108,6 +108,27 @@ Deferred, as follow-ups:
 - `assertKeychainReachable` is optional on `ISecureStore`, so test doubles need no change.
 - No test covers `/auth <provider> switch <slot>` clearing a cooldown, or Codex quota errors recording cooldowns through the Retry-After fallback. That Codex path is intended: an exhausted Codex bucket is benched the same way.
 
+## Review outcome (round 3, reviewer subagent on the commit)
+
+The review passed with no HIGH findings. Fixed in response:
+
+- The keychain check moved out of `KeyringTokenStore.listBuckets`, so `/auth` status, switch, logout and usage lookups for a provider with no buckets list an empty result again instead of failing. It now runs only where a request has found no credential at all:
+  - an empty `{all}` pool, in `OAuthSlotRecovery.enumerate`;
+  - every visited bucket reporting `no-token`, in `explainMissingCredentials` on the `AllBucketsExhausted` path.
+  That second point covers the reported ordered-bucket SSH symptom (`claudius: no-token - default: no-token`). It is on the request-failure path, so explicit `/auth login` and `logout` are not affected. The store side is the optional `TokenStore.assertCredentialsReadable()`.
+- `seven_day_overage_included` and any other unknown claim bench the whole account. Only `seven_day_opus` and `seven_day_sonnet` are family scopes.
+- Cooldown file writes from one process are serialised per file, so concurrent records no longer drop each other. A record whose reset has already passed is not written, and a reset read from the shared file is capped at 8 days.
+- The empty-listing re-read applies only to strict (OAuth) listings.
+- The docs state that a success clears only the records that applied to the served model, and give the Windows path.
+- The revisit delay test asserts a bounded positive delay rather than the jitter band.
+
+Deferred:
+
+- A revisit reached through `skipUnreadableSlot` goes out without the revisit backoff. The slot already had its same-slot retries.
+- `/provider claudecode` over SSH still offers a login. The session flag is not cleared if the keychain becomes readable later in the same process.
+- `slotCooldowns` stays on the OAuth manager's runtime dependency bag, which already carries the cache-invalidation hook.
+- There is no harness test of `/auth switch` clearing a cooldown.
+
 ## Out of scope
 
 - Fixing two Secret Service daemons on the Linux box (`ksecretd` and `kwalletd6`) is host configuration. It will be noted in the PR body.

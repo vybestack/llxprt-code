@@ -54,6 +54,8 @@ export interface OAuthSlotRecoveryDeps {
   ): Promise<'all' | undefined>;
   /** The provider's stored slots, as the owner's discovery surface reports them. */
   listStoredBuckets(providerName: string): Promise<string[]>;
+  /** Rejects when stored credentials exist where this process cannot read them. */
+  assertCredentialsReadable(): Promise<void>;
   getToken(
     providerName: string,
     metadata?: OAuthTokenRequestMetadata,
@@ -215,10 +217,24 @@ export class OAuthSlotRecovery {
     };
   }
 
-  private enumerate(providerName: string): Promise<string[]> {
-    return enumerateStoredSlots(providerName, (name) =>
-      this.deps.listStoredBuckets(name),
-    );
+  /**
+   * An empty pool on a store this process cannot read (a macOS keychain
+   * locked to an SSH session) is reported as that, not as "nothing stored".
+   */
+  private async enumerate(providerName: string): Promise<string[]> {
+    try {
+      return await enumerateStoredSlots(providerName, (name) =>
+        this.deps.listStoredBuckets(name),
+      );
+    } catch (error) {
+      if (error instanceof OAuthSlotPoolError && error.kind === 'pool-empty')
+        await this.deps.assertCredentialsReadable().catch((cause: unknown) => {
+          throw new OAuthSlotPoolError('discovery-failed', providerName, {
+            cause,
+          });
+        });
+      throw error;
+    }
   }
 
   private async createSession(
@@ -287,6 +303,7 @@ export class OAuthSlotRecovery {
       cooldowns: this.deps.cooldowns,
       model,
       now: Date.now,
+      assertCredentialsReadable: () => this.deps.assertCredentialsReadable(),
     });
   }
 
