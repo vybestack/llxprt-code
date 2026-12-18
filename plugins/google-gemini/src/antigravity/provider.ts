@@ -158,7 +158,11 @@ export class AntigravityProvider extends BaseProvider {
     options: NormalizedGenerateChatOptions,
   ): AsyncIterableIterator<IContent> {
     requireAssembledSystemInstruction(options.systemInstruction);
-    if (!NEON_MODELS.includes(options.resolved.model as typeof NEON_MODELS[number]))
+    if (
+      !NEON_MODELS.includes(
+        options.resolved.model as (typeof NEON_MODELS)[number],
+      )
+    )
       throw new Error(
         `Antigravity: unsupported model. Select one of ${NEON_MODELS.join(', ')}`,
       );

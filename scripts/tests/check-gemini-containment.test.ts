@@ -457,6 +457,7 @@ describe('gemini-containment gate — fixture layers', () => {
     expect(parsed.contributions).toEqual([
       { providerId: 'gemini', aliases: ['gemini'] },
       { providerId: 'google-ai-plan', aliases: ['google-ai-plan'] },
+      { providerId: 'google-antigravity', aliases: ['google-antigravity'] },
     ]);
     const hintsSrc = readFileSync(join(REPO_ROOT, HINTS_REL), 'utf8');
     const hints = parseProviderHints(hintsSrc);
@@ -465,6 +466,7 @@ describe('gemini-containment gate — fixture layers', () => {
     expect(hints).toEqual({
       gemini: GEMINI_PLUGIN_PKG,
       'google-ai-plan': GEMINI_PLUGIN_PKG,
+      'google-antigravity': GEMINI_PLUGIN_PKG,
     });
   });
 });

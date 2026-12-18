@@ -50,7 +50,11 @@ function optionsFor(
       ephemeralsSnapshot,
       fetch: async (url, init) =>
         fetchImpl(
-          typeof url === 'string' ? url : url instanceof URL ? url.href : url.url,
+          typeof url === 'string'
+            ? url
+            : url instanceof URL
+              ? url.href
+              : url.url,
           init,
         ),
     }),
@@ -360,7 +364,11 @@ describe('antigravity inference', () => {
     expect(chunks).toMatchObject([
       {
         blocks: [
-          { type: 'thinking', streamId: 'antigravity-thought-1', streamStatus: 'delta' },
+          {
+            type: 'thinking',
+            streamId: 'antigravity-thought-1',
+            streamStatus: 'delta',
+          },
         ],
       },
       {
@@ -371,7 +379,11 @@ describe('antigravity inference', () => {
       { blocks: [{ type: 'text', text: 'visible' }] },
       {
         blocks: [
-          { type: 'thinking', streamId: 'antigravity-thought-2', streamStatus: 'delta' },
+          {
+            type: 'thinking',
+            streamId: 'antigravity-thought-2',
+            streamStatus: 'delta',
+          },
         ],
       },
       {
@@ -391,7 +403,9 @@ describe('antigravity inference', () => {
       return sse(done);
     });
     await collect(options);
-    expect(JSON.parse(bodies[0]).request.generationConfig.thinkingConfig).toEqual({
+    expect(
+      JSON.parse(bodies[0]).request.generationConfig.thinkingConfig,
+    ).toEqual({
       thinkingLevel: 'HIGH',
       includeThoughts: true,
     });
@@ -520,9 +534,9 @@ describe('antigravity inference', () => {
         return sse(done);
       },
     });
-    await expect(
-      collect({ ...options, invocation: aborted }),
-    ).rejects.toThrow(/abort/i);
+    await expect(collect({ ...options, invocation: aborted })).rejects.toThrow(
+      /abort/i,
+    );
     expect(calls).toBe(0);
   });
 });

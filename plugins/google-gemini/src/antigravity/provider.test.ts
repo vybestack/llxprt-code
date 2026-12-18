@@ -24,7 +24,11 @@ function setup() {
   const entry = ag?.builtinAliases.find((a) => a.alias === name);
   if (!ag || !entry) throw new Error('Antigravity provider missing');
   const provider = ag.createProvider(
-    { ...entry, source: 'plugin', filePath: 'plugin-builtin:google-antigravity' },
+    {
+      ...entry,
+      source: 'plugin',
+      filePath: 'plugin-builtin:google-antigravity',
+    },
     {
       oauthManager: manager,
       openaiApiKey: undefined,
@@ -41,7 +45,8 @@ function setup() {
     ephemeralsSnapshot: {},
     fetch: async (url, init) => {
       requests.push(new Request(url, init));
-      const urlString = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url;
+      const urlString =
+        typeof url === 'string' ? url : url instanceof URL ? url.href : url.url;
       if (urlString.includes('loadCodeAssist'))
         return Response.json({ cloudaicompanionProject: 'test-project' });
       return new Response(
@@ -120,7 +125,11 @@ it('explains how to log in headlessly when no browser is available', async () =>
   const entry = ag?.builtinAliases.find((a) => a.alias === name);
   if (!ag || !entry) throw new Error('Antigravity provider missing');
   ag.createProvider(
-    { ...entry, source: 'plugin', filePath: 'plugin-builtin:google-antigravity' },
+    {
+      ...entry,
+      source: 'plugin',
+      filePath: 'plugin-builtin:google-antigravity',
+    },
     {
       oauthManager: manager,
       openaiApiKey: undefined,
