@@ -114,6 +114,14 @@ export interface TokenStore {
   listBuckets(provider: string): Promise<string[]>;
 
   /**
+   * Rejects when stored credentials may exist where this process cannot read
+   * them (a macOS keychain locked to an SSH session, issue #4162), so a
+   * request that found none can say why instead of asking for a login.
+   * Resolves when the store is readable.
+   */
+  assertCredentialsReadable?(): Promise<void>;
+
+  /**
    * Get usage statistics for a specific bucket
    * @param provider - The provider name
    * @param bucket - The bucket name

@@ -28,6 +28,7 @@ export function copyProviderRequestOptions(
     readRetryAuthToken: input.readRetryAuthToken,
     handleAuthError: input.handleAuthError,
     tryBucketFailover: input.tryBucketFailover,
+    readLastSwitchRevisited: input.readLastSwitchRevisited,
     readFailoverBuckets: input.readFailoverBuckets,
     readCurrentBucket: input.readCurrentBucket,
     readFailoverReasons: input.readFailoverReasons,

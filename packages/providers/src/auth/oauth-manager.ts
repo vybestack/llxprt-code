@@ -56,6 +56,10 @@ import {
 } from './OAuthBucketManager.js';
 import { enumerateStoredSlots } from './allSlotSelection.js';
 import {
+  createDefaultSlotCooldownStore,
+  type SlotCooldownStore,
+} from './oauthSlotCooldowns.js';
+import {
   createOAuthProfileReads,
   type OAuthProfileReads,
 } from './oauth-profile-reads.js';
@@ -303,12 +307,15 @@ export class OAuthManager implements BucketFailoverOAuthManagerLike {
       runtimeDeps?.invalidateAuthCaches,
     );
     this.browserProfileStore = new BrowserProfileAssociationStore();
-    this.slotRecovery = this.createSlotRecovery();
+    this.slotRecovery = this.createSlotRecovery(
+      runtimeDeps?.slotCooldowns ?? createDefaultSlotCooldownStore(),
+    );
   }
 
-  private createSlotRecovery(): OAuthSlotRecovery {
+  private createSlotRecovery(cooldowns: SlotCooldownStore): OAuthSlotRecovery {
     return new OAuthSlotRecovery({
       owner: this,
+      cooldowns,
       bucketManager: this.bucketManager,
       hasOAuthProvider: (name) =>
         this.providerRegistry.getProvider(name) !== undefined,
@@ -322,6 +329,9 @@ export class OAuthManager implements BucketFailoverOAuthManagerLike {
           this.profileReads,
         ),
       listStoredBuckets: (name) => this.listBuckets(name),
+      assertCredentialsReadable: async () => {
+        await this.tokenStore.assertCredentialsReadable?.();
+      },
       getToken: (name, metadata) => this.getToken(name, metadata),
       readAttemptToken: (name, slot) =>
         this.foreground.accept((signal) =>

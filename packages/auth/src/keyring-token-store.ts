@@ -652,6 +652,10 @@ export class KeyringTokenStore implements TokenStore {
       .sort();
   }
 
+  async assertCredentialsReadable(): Promise<void> {
+    await this.secureStore.assertKeychainReachable?.();
+  }
+
   async getBucketStats(
     provider: string,
     bucket: string,

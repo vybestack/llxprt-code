@@ -30,7 +30,27 @@ type BucketSwitchStage =
   | 'pass-2 switch'
   | 'pass-3 token re-check switch'
   | 'final pass-3 token re-check switch'
-  | 'pass-3 reauth';
+  | 'pass-3 reauth'
+  | 'transient revisit';
+
+/**
+ * Reasons that say nothing about whether the credential can serve: the send
+ * failed in transit (connection error, timeout, server error) or waited on a
+ * refresh lock. A throttle is not included: the slot already had its
+ * same-slot retries, and #4149 limits a throttled request to one visit per
+ * slot. Every other reason (quota, payment, auth, a missing or unrefreshable
+ * credential) holds for the rest of the request.
+ */
+const TRANSIENT_BUCKET_FAILURES: ReadonlySet<BucketFailureReason> = new Set([
+  'provider-failed',
+  'lock-wait-failed',
+]);
+
+function isTransientBucketFailure(
+  reason: BucketFailureReason | undefined,
+): boolean {
+  return reason !== undefined && TRANSIENT_BUCKET_FAILURES.has(reason);
+}
 
 type TriggerClassificationResult = {
   reason: BucketFailureReason;
@@ -56,6 +76,11 @@ export class BucketFailoverHandlerImpl implements BucketFailoverHandler {
   private readonly oauthManager: BucketFailoverOAuthManagerLike;
   private readonly metadata?: OAuthTokenRequestMetadata;
   private triedBucketsThisSession: Set<string>;
+  private readonly revisitedBuckets = new Set<string>();
+  private readonly coolingBuckets: ReadonlySet<string>;
+  private lastSwitchWasRevisit = false;
+  /** Where this handler's cursor began; transient revisits start here. */
+  private startBucketIndex = 0;
   private ensureBucketsAuthInFlight: Promise<void> | null = null;
   private foregroundReauthInFlightByBucket = new Map<
     string,
@@ -84,8 +109,17 @@ export class BucketFailoverHandlerImpl implements BucketFailoverHandler {
     provider: string,
     oauthManager: BucketFailoverOAuthManagerLike,
     metadata?: OAuthTokenRequestMetadata,
-    options?: { authRetryTimeoutMs?: number; requestLocalStart?: string },
+    options?: {
+      authRetryTimeoutMs?: number;
+      requestLocalStart?: string;
+      /**
+       * Slots out of quota until a known reset, soonest reset first. They are
+       * tried only after every other slot, in this order.
+       */
+      coolingSlots?: readonly string[];
+    },
   ) {
+    this.coolingBuckets = new Set(options?.coolingSlots);
     this.buckets = buckets;
     this.currentBucketIndex = 0;
     this.provider = provider;
@@ -103,6 +137,7 @@ export class BucketFailoverHandlerImpl implements BucketFailoverHandler {
     } else {
       this.alignWithSessionBucket();
     }
+    this.startBucketIndex = this.currentBucketIndex;
 
     logger.debug('BucketFailoverHandler initialized', {
       provider,
@@ -237,6 +272,11 @@ export class BucketFailoverHandlerImpl implements BucketFailoverHandler {
     ).length;
   }
 
+  /** Whether the most recent switch went back to a slot this request already tried. */
+  lastSwitchRevisited(): boolean {
+    return this.lastSwitchWasRevisit;
+  }
+
   private rotateRequestSlot(
     current: string,
     context?: FailoverContext,
@@ -245,11 +285,52 @@ export class BucketFailoverHandlerImpl implements BucketFailoverHandler {
       current,
       context?.triggeringReason ?? 'no-token',
     );
+    this.lastSwitchWasRevisit = false;
+    const fresh =
+      this.nextUntriedSlot((slot) => !this.coolingBuckets.has(slot)) ??
+      [...this.coolingBuckets].find(
+        (slot) => !this.triedBucketsThisSession.has(slot),
+      );
+    if (fresh !== undefined)
+      return this.switchToBucket(fresh, 'pass-2 switch', context?.signal);
+    return this.revisitTransientSlot(current, context?.signal);
+  }
+
+  private nextUntriedSlot(
+    eligible: (slot: string) => boolean,
+  ): string | undefined {
     for (let offset = 1; offset < this.buckets.length; offset++) {
       const candidate =
         this.buckets[(this.currentBucketIndex + offset) % this.buckets.length];
-      if (!this.triedBucketsThisSession.has(candidate)) {
-        return this.switchToBucket(candidate, 'pass-2 switch', context?.signal);
+      if (!this.triedBucketsThisSession.has(candidate) && eligible(candidate))
+        return candidate;
+    }
+    return undefined;
+  }
+
+  /**
+   * Every slot has been tried. A slot that failed only transiently (a
+   * connection error, a server error, a lock wait) gets one more send in this
+   * request, starting from the slot the request began on, so a live
+   * credential is not written off because of a blip while the others are
+   * out of quota. Each slot is revisited at most once, which keeps the
+   * request from bouncing between slots.
+   */
+  private revisitTransientSlot(
+    current: string,
+    signal: AbortSignal | undefined,
+  ): boolean {
+    for (let offset = 0; offset < this.buckets.length; offset++) {
+      const candidate =
+        this.buckets[(this.startBucketIndex + offset) % this.buckets.length];
+      if (
+        candidate !== current &&
+        !this.revisitedBuckets.has(candidate) &&
+        isTransientBucketFailure(this.lastFailoverReasons[candidate])
+      ) {
+        this.revisitedBuckets.add(candidate);
+        this.lastSwitchWasRevisit = true;
+        return this.switchToBucket(candidate, 'transient revisit', signal);
       }
     }
     return false;
@@ -832,6 +913,8 @@ export class BucketFailoverHandlerImpl implements BucketFailoverHandler {
    */
   resetSession(): void {
     this.triedBucketsThisSession.clear();
+    this.revisitedBuckets.clear();
+    this.lastSwitchWasRevisit = false;
     logger.debug('Bucket failover session reset', {
       provider: this.provider,
     });
@@ -842,7 +925,10 @@ export class BucketFailoverHandlerImpl implements BucketFailoverHandler {
    */
   reset(): void {
     this.currentBucketIndex = 0;
+    this.startBucketIndex = 0;
     this.triedBucketsThisSession.clear();
+    this.revisitedBuckets.clear();
+    this.lastSwitchWasRevisit = false;
     if (this.buckets.length > 0) {
       this.writeAttemptBucket(this.buckets[0]);
     }

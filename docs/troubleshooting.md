@@ -160,6 +160,7 @@ llxprt --provider xai --key-name xai-prod
 - **Linux headless/SSH:** No D-Bus session → keyring unavailable → falls back to encrypted files. This is fine — the fallback is secure.
 - **Linux containers:** Same situation. Use `--keyfile` or `--key` if the encrypted fallback doesn't work.
 - **macOS:** Keychain should work out of the box. If not, check `security list-keychains` in Terminal.
+- **macOS over SSH:** The login keychain is locked to the desktop session, so an SSH session (or a tmux server first started over SSH, even if you attach to it later from the desktop) cannot read credentials stored there. They look missing. A request that finds no credential in any bucket now reports "The OS keychain is locked to this session" instead of asking you to log in, and a profile that selects every bucket (`{all}`) reports the same instead of "No OAuth credentials are stored". `/provider claudecode` still offers a new login; a login done there is saved to the encrypted file fallback, as a second copy of that account's credential. To use the credentials you already have, run `security unlock-keychain ~/Library/Keychains/login.keychain-db` in that session and restart LLxprt Code, or start it from the desktop session.
 
 #### macOS: Repeated Keychain Password Prompts (Ad-hoc / Unsigned Bun)
 
@@ -287,6 +288,14 @@ OAuth tokens are stored in the OS keyring (same as named keys). If authenticatio
 1. Try logging out and re-authenticating: `/auth anthropic logout` then `/auth anthropic enable`
 2. If on a headless machine, use `--nobrowser` for manual code entry
 3. Check `LLXPRT_DEBUG='*'` output for token refresh errors
+
+#### A Claude Code bucket is out of quota
+
+When a Claude subscription bucket is past its 5-hour or weekly window, Anthropic answers with a 429 whose rate-limit headers mark the request as rejected and give the reset time. LLxprt Code moves the request to the next bucket at once, without waiting out the Retry-After. It also records the bucket and its reset time in `oauth/slot-cooldowns.json` in the log/state directory (`~/Library/Logs/llxprt-code` on macOS, `~/.local/state/llxprt-code` on Linux, `%LOCALAPPDATA%\llxprt-code\Log` on Windows; see [Application Directories](./reference/application-directories.md)). Every LLxprt Code process on the machine then starts on another bucket until the window resets. A per-model window, such as the weekly Opus limit, only moves Opus requests.
+
+A request the bucket serves removes the records that applied to its model, so a Sonnet success leaves an Opus-only record in place. Choosing the bucket with `/auth claudecode switch <bucket>` removes all of its records. Deleting the file clears every record.
+
+If the live bucket fails with a connection error or a server error while the other bucket is out of quota, the request goes back to the live bucket once before it is reported as exhausted.
 
 See [OAuth Setup](./oauth-setup.md) for detailed OAuth configuration.
 
