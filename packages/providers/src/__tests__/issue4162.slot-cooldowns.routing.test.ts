@@ -246,6 +246,28 @@ describe('issue #4162 cooldown file', () => {
     ]);
   });
 
+  it('keeps a newer rejection from being cleared by a request admitted before it', async () => {
+    const store = new FileSlotCooldownStore(await cooldownFile());
+    const nowMs = Date.now();
+    const weekly = nowMs + 72 * HOUR_MS;
+    await store.record({ ...cooldown('a', weekly), recordedAtMs: nowMs - 20 });
+    const admittedAtMs = nowMs - 10;
+    await store.record({
+      ...cooldown('a', nowMs + HOUR_MS),
+      recordedAtMs: nowMs,
+    });
+
+    await store.clearServed({
+      provider: 'claudecode',
+      slot: 'a',
+      admittedAtMs,
+    });
+
+    expect(await store.read('claudecode')).toMatchObject([
+      { slot: 'a', resetAtMs: weekly, recordedAtMs: nowMs },
+    ]);
+  });
+
   it('does not write a cooldown whose window has already reset', async () => {
     const file = await cooldownFile();
 

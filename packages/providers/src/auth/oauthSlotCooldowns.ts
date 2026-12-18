@@ -123,19 +123,29 @@ export class FileSlotCooldownStore implements SlotCooldownStore {
 
   /**
    * Records that the slot is out for this scope. When the scope is already
-   * out, the later reset wins: a shorter window rejecting later (a 5-hour
-   * limit inside a weekly one) does not shorten the bench. Only a served
-   * request or an explicit switch clears it early.
+   * out, the later reset and the later rejection both win: a shorter window
+   * rejecting later (a 5-hour limit inside a weekly one) does not shorten the
+   * bench, and a request admitted before the newer rejection cannot clear it.
+   * Only a served request or an explicit switch clears it early.
    */
   async record(cooldown: SlotCooldown): Promise<void> {
     if (cooldown.resetAtMs <= this.now()) return;
     await this.serialized(async () => {
       const live = await this.readLive();
       const existing = live.find((entry) => sameSlotScope(entry, cooldown));
-      if (existing !== undefined && existing.resetAtMs >= cooldown.resetAtMs)
-        return;
+      const merged: SlotCooldown =
+        existing === undefined
+          ? cooldown
+          : {
+              ...cooldown,
+              resetAtMs: Math.max(existing.resetAtMs, cooldown.resetAtMs),
+              recordedAtMs: Math.max(
+                existing.recordedAtMs,
+                cooldown.recordedAtMs,
+              ),
+            };
       const kept = live.filter((entry) => !sameSlotScope(entry, cooldown));
-      await this.write([...kept, cooldown]);
+      await this.write([...kept, merged]);
     });
   }
 
