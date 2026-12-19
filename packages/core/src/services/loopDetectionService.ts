@@ -24,6 +24,8 @@ const DEFAULT_TOOL_CALL_LOOP_THRESHOLD = 50;
 const DEFAULT_CONTENT_LOOP_THRESHOLD = 50;
 const DEFAULT_TOOL_CALL_CYCLE_WINDOW = 20;
 const DEFAULT_TOOL_CALL_CYCLE_MAX_PERIOD = 10;
+/** Mirrors the registry validation bound for toolCallCycleWindow. */
+const MAX_TOOL_CALL_CYCLE_WINDOW = 1000;
 /** Minimum calls in the repeated window (2p) for a period to be significant. */
 const MIN_SEQUENCE_WINDOW = 6;
 
@@ -504,7 +506,10 @@ export class LoopDetectionService {
     const configuredWindow =
       this.readPolicy().toolCallCycleWindow ?? DEFAULT_TOOL_CALL_CYCLE_WINDOW;
     const window = Number.isFinite(configuredWindow)
-      ? Math.max(1, Math.trunc(configuredWindow))
+      ? Math.min(
+          MAX_TOOL_CALL_CYCLE_WINDOW,
+          Math.max(1, Math.trunc(configuredWindow)),
+        )
       : DEFAULT_TOOL_CALL_CYCLE_WINDOW;
     this.cycleCalls.push({
       key,
@@ -515,23 +520,22 @@ export class LoopDetectionService {
       this.cycleCalls = this.cycleCalls.slice(-window);
     }
     const calls = this.cycleCalls;
-    // Eligible periods run from the significance floor
-    // (ceil(MIN_SEQUENCE_WINDOW / 2), so a period-2 window of 4 calls
-    // never counts) up to both the configured max and the largest period
-    // the window can hold two laps of. The upper bound matters: with the
-    // window full at 20, periods 3-9 are still tested on every call, and
-    // without it a registry-legal maxPeriod of 1000 scans ~10^6 periods
-    // per tool call.
-    const firstPeriod = Math.ceil(MIN_SEQUENCE_WINDOW / 2);
+    // Eligible periods run from 2 up to both the configured max and the
+    // largest period the window can hold two laps of. The upper bound
+    // matters: with the window full at 20, periods 3-9 are still tested on
+    // every call, and without it a registry-legal maxPeriod of 1000 scans
+    // ~10^6 periods per tool call. Periods whose two laps are shorter than
+    // MIN_SEQUENCE_WINDOW (only p = 2) cannot be distinguished from normal
+    // verify/fix alternation and never trip.
     const lastPeriod = Math.min(boundedMaxPeriod, Math.floor(calls.length / 2));
-    for (let p = firstPeriod; p <= lastPeriod; p++) {
+    for (let p = 2; p <= lastPeriod; p++) {
       // A trailing lap of one repeated key is period 1 in disguise; the
       // consecutive-identical detector owns that case.
       if (isSingleKeyLap(calls, p)) continue;
       // `run` counts trailing positions where call[i] == call[i-p]; once
       // run >= p the last p calls exactly repeat the p before them, i.e. two
       // full laps of the period.
-      if (trailingRunLength(calls, p) >= p) {
+      if (trailingRunLength(calls, p) >= p && 2 * p >= MIN_SEQUENCE_WINDOW) {
         return this.handleSequenceDetection(p, calls.slice(-2 * p));
       }
     }
