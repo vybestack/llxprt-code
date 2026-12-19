@@ -130,12 +130,10 @@ describe('LoopDetectionService sequence detection (issue #4155)', () => {
 
   it('does not trip a period-2 alternation in isolation (p=2 excluded by the floor)', () => {
     settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
-    settingsOwner.writeUserParameter('toolCallCycleMaxPeriod', 2);
     // The review's false positive under p = 2: after four calls the run is
     // >= 2p, but the 4-call window is below the 6-call significance floor,
-    // so the pattern never trips. (With the full period range the same
-    // four calls also fit p = 4, where the two-call lap A,B is the single
-    // distinct-key case; that exclusion predates the floor.)
+    // so the pattern never trips. The default period range is kept so the
+    // assertion exercises the floor, not an empty scan.
     const lap = [
       ['read_file', { file_path: '/a' }],
       ['run_shell_command', { command: 'bun test' }],

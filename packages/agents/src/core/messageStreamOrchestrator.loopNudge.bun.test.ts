@@ -486,21 +486,14 @@ describe('MessageStreamOrchestrator — repeating tool-call sequence nudge (issu
     const { orchestrator, lastPromptId } = buildHarness({
       loopDetector: detector,
       streams: [
-        // Prompt 1 ends with lap 1 plus the first lap-2 call: the carried
-        // tail is [A,B,C,D,A], one call short of the 10-call window that
-        // would trip, so nothing is delivered.
-        [
-          ...lapStream('a'),
-          toolCall('b-0', 'read_file', { file_path: '/a' }),
-          finishedEvent(VISIBLE()),
-        ],
+        // Prompt 1 ends with exactly one lap: the carried tail is
+        // [A,B,C,D], one lap short of any detection.
+        [...lapStream('a'), finishedEvent(VISIBLE())],
         // Prompt 2 scripts one lap of calls identical to prompt 1's lap.
-        // Without the _preflight reset, the carried tail makes the window
-        // [A,B,C,D,A,A,B,C,D,A] on the 5th fresh call: the trailing run at
-        // p=5 is 5 >= p, so detection 1 fires mid-turn and the turn would
-        // finish through the tool-call path with a nudge pending. With the
-        // reset the window starts empty, one lap is never two laps, and
-        // the turn ends cleanly.
+        // Without the _preflight reset, prompt 2's first lap completes the
+        // carried tail into two full laps of p=4 and detection 1 fires
+        // mid-turn. With the reset the window starts empty, one lap is
+        // never two laps, and the turn ends cleanly.
         [...lapStream('c'), finishedEvent(VISIBLE())],
       ],
     });
@@ -527,5 +520,9 @@ describe('MessageStreamOrchestrator — repeating tool-call sequence nudge (issu
     expect(events.some((e) => e.type === AgentEventType.LoopDetected)).toBe(
       false,
     );
+    // Without the _preflight reset the carried tail lets prompt 2's lap
+    // complete two full laps and fire detection 1; the owed nudge would
+    // then sit pending on the detector. With the reset it must be absent.
+    expect(detector.consumePendingNudge()).toBeUndefined();
   });
 });

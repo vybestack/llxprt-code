@@ -492,6 +492,12 @@ export class LoopDetectionService {
     if (maxPeriod === -1) {
       return NO_DETECTION;
     }
+    // Clamped like the window below: the registry validate is not
+    // enforced on writeUserParameter, and a programmatic MAX_SAFE_INTEGER
+    // would make the period scan effectively infinite.
+    const boundedMaxPeriod = Number.isFinite(maxPeriod)
+      ? Math.max(0, Math.trunc(maxPeriod))
+      : DEFAULT_TOOL_CALL_CYCLE_MAX_PERIOD;
     // Clamped because slice(-0) returns the whole array and NaN defeats
     // every comparison; the registry validate is not enforced on
     // writeUserParameter.
@@ -509,15 +515,16 @@ export class LoopDetectionService {
       this.cycleCalls = this.cycleCalls.slice(-window);
     }
     const calls = this.cycleCalls;
-    // Eligible periods are [2, maxPeriod] with a two-lap window of at least
-    // 2p calls and at least MIN_SEQUENCE_WINDOW calls. Both bounds are
-    // monotone in p, so they collapse into one starting point.
-    const firstPeriod = Math.max(
-      2,
-      Math.ceil(MIN_SEQUENCE_WINDOW / 2),
-      Math.ceil(calls.length / 2),
-    );
-    for (let p = firstPeriod; p <= maxPeriod; p++) {
+    // Eligible periods run from the significance floor
+    // (ceil(MIN_SEQUENCE_WINDOW / 2), so a period-2 window of 4 calls
+    // never counts) up to both the configured max and the largest period
+    // the window can hold two laps of. The upper bound matters: with the
+    // window full at 20, periods 3-9 are still tested on every call, and
+    // without it a registry-legal maxPeriod of 1000 scans ~10^6 periods
+    // per tool call.
+    const firstPeriod = Math.ceil(MIN_SEQUENCE_WINDOW / 2);
+    const lastPeriod = Math.min(boundedMaxPeriod, Math.floor(calls.length / 2));
+    for (let p = firstPeriod; p <= lastPeriod; p++) {
       // A trailing lap of one repeated key is period 1 in disguise; the
       // consecutive-identical detector owns that case.
       if (isSingleKeyLap(calls, p)) continue;
