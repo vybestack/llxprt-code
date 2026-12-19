@@ -13,6 +13,24 @@ import {
   normalizeTokenUsageLogLevel,
 } from '../tokenUsageLogLevel.js';
 
+/** True when `value` is an integer in the inclusive [min, max] range. */
+function isIntegerInRange(value: unknown, min: number, max: number): boolean {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= min &&
+    value <= max
+  );
+}
+
+/** True when `value` is a period option: -1 (disabled) or 1..max. */
+function isPeriodOption(value: unknown, max: number): boolean {
+  return (
+    (typeof value === 'number' && value === -1) ||
+    isIntegerInRange(value, 1, max)
+  );
+}
+
 export const REGISTRY_ENTRIES_PART_2: readonly SettingSpec[] = deepFreezeTable<
   readonly SettingSpec[]
 >([
@@ -154,11 +172,7 @@ export const REGISTRY_ENTRIES_PART_2: readonly SettingSpec[] = deepFreezeTable<
     persistToProfile: true,
     default: 10,
     validate: (value: unknown): ValidationResult => {
-      if (
-        typeof value === 'number' &&
-        Number.isInteger(value) &&
-        (value === -1 || (value > 0 && value <= 1000))
-      ) {
+      if (isPeriodOption(value, 1000)) {
         return { success: true, value };
       }
       return {
