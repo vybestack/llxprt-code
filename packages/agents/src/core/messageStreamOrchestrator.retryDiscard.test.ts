@@ -28,7 +28,7 @@ import { AgentEventType } from './turn.js';
 import type { ChatSession } from './chatSession.js';
 import type { Config } from '@vybestack/llxprt-code-core/config/config.js';
 import type { DebugLogger } from '@vybestack/llxprt-code-core/debug/index.js';
-import type { LoopDetectionService } from '@vybestack/llxprt-code-core/services/loopDetectionService.js';
+import { createLoopDetectorStub } from './__tests__/loop-detector-stub.js';
 import type { ComplexityAnalyzer } from '@vybestack/llxprt-code-core/services/complexity-analyzer.js';
 
 const realTurnJsModule = { ...(await import('./turn.js')) };
@@ -147,13 +147,7 @@ function buildHarness(options: BuildOptions): Harness {
       error: vi.fn(),
       info: vi.fn(),
     } as unknown as DebugLogger,
-    loopDetector: {
-      reset: vi.fn(),
-      turnStarted: vi.fn().mockResolvedValue(false),
-      addAndCheck: vi.fn().mockReturnValue(false),
-      checkpoint: vi.fn().mockReturnValue({}),
-      restore: vi.fn(),
-    } as unknown as LoopDetectionService,
+    loopDetector: createLoopDetectorStub(),
     todoContinuationService: {
       clearPausedState: vi.fn().mockResolvedValue(undefined),
       toolActivityCount: 0,

@@ -32,14 +32,8 @@ import {
 } from '@vybestack/llxprt-code-core/llm-types/index.js';
 import type { ChatSession } from './chatSession.js';
 import type { DebugLogger } from '@vybestack/llxprt-code-core/debug/index.js';
-import type {
-  LoopDetectionService,
-  LoopDetectionSnapshot,
-} from '@vybestack/llxprt-code-core/services/loopDetectionService.js';
-import type {
-  TodoContinuationService,
-  TodoContinuationSnapshot,
-} from './TodoContinuationService.js';
+import type { LoopDetectionService } from '@vybestack/llxprt-code-core/services/loopDetectionService.js';
+import type { TodoContinuationService } from './TodoContinuationService.js';
 import type { IdeContextTracker } from './IdeContextTracker.js';
 import type { AgentHookManager } from './AgentHookManager.js';
 import type { AfterAgentHookOutput } from '@vybestack/llxprt-code-core/hooks/types.js';
@@ -55,6 +49,10 @@ import {
 import { AttemptBoundaryTracker } from './AttemptBoundaryTracker.js';
 import { finishWithRefusal } from '../refusal/index.js';
 import { recordAttemptActivity, type AttemptState } from './attemptActivity.js';
+import {
+  createAttemptRollbackContext,
+  discardAbandonedAttempt,
+} from './messageStreamAttemptRollback.js';
 
 export interface MessageStreamDeps {
   config: Config;
@@ -123,100 +121,18 @@ export interface IterationResult {
    * continuation of any kind (issue #4036).
    */
   refused?: boolean;
+  /**
+   * The detector's pending nudge text from a first tool-call-sequence
+   * detection (issue #4155), captured when the stream attempt completed
+   * without a hard stop. Delivered as the next end-of-context user message.
+   */
+  loopNudgeText?: string;
 }
 
 interface PostTurnResult {
   done: boolean;
   retryCount: number;
   newBaseRequest: AgentMessageInput | undefined;
-}
-
-/**
- * Snapshot of every attempt-mutable accumulator captured at stream-iteration
- * entry and restored as one coherent operation on a transport Retry
- * (issue #3048 review findings 2, 3, 4). Prompt-scoped state (prompt identity,
- * turn counts) is deliberately excluded.
- */
-interface AttemptCheckpoint {
-  /**
-   * Length of `ctx.responseChunks` at iteration entry. A Retry truncates back
-   * to this baseline so text contributed by earlier successful internal-loop
-   * iterations survives (finding 3).
-   */
-  readonly responseChunksBaseline: number;
-  readonly loopDetection: LoopDetectionSnapshot;
-  readonly todoContinuation: TodoContinuationSnapshot;
-}
-
-interface AttemptRollbackContext {
-  readonly ctx: StreamContext;
-  readonly state: AttemptState;
-  readonly hadToolCallsPrior: boolean;
-  readonly deferredEvents: ServerAgentStreamEvent[];
-  readonly checkpoint: AttemptCheckpoint;
-  readonly loopDetector: LoopDetectionService;
-  readonly todoContinuationService: TodoContinuationService;
-}
-
-function createAttemptRollbackContext(
-  ctx: StreamContext,
-  hadToolCallsPrior: boolean,
-  loopDetector: LoopDetectionService,
-  todoContinuationService: TodoContinuationService,
-): AttemptRollbackContext {
-  const state: AttemptState = {
-    hadThinking: false,
-    hadContent: false,
-    hadToolCallsThisTurn: hadToolCallsPrior,
-    refused: false,
-  };
-  const deferredEvents: ServerAgentStreamEvent[] = [];
-  return {
-    ctx,
-    state,
-    hadToolCallsPrior,
-    deferredEvents,
-    checkpoint: {
-      responseChunksBaseline: ctx.responseChunks.length,
-      loopDetection: loopDetector.checkpoint(),
-      todoContinuation: todoContinuationService.checkpoint(),
-    },
-    loopDetector,
-    todoContinuationService,
-  };
-}
-
-/**
- * Discards every per-attempt accumulator when a transport retry restarts the
- * turn mid-stream, so AfterAgent, post-turn flags, deferred events, loop
- * detection and task-list continuation reflect only the successful attempt.
- *
- * `ctx.responseChunks` is truncated in place to the entry baseline (not zero)
- * because the array is shared across internal-loop iterations with the
- * AfterAgent hook; text from earlier successful iterations must survive
- * (finding 3). `hadToolCallsThisTurn` resets to the value carried in (not
- * `false`) so tool calls from an earlier loop iteration survive. The loop
- * detector and task-list continuation service are restored to their entry
- * snapshots so abandoned Content/ToolCallRequest cannot contaminate them
- * (findings 2, 4). `finishedOutcome` is deliberately untouched — an abandoned
- * attempt never reaches Finished.
- *
- * @plan PLAN-20260806-ISSUE3048.P08
- * @requirement REQ-3048-007
- * @pseudocode 004 lines 400-409
- */
-function discardAbandonedAttempt(rollback: AttemptRollbackContext): void {
-  rollback.ctx.responseChunks.length =
-    rollback.checkpoint.responseChunksBaseline;
-  rollback.state.hadThinking = false;
-  rollback.state.hadContent = false;
-  rollback.state.hadToolCallsThisTurn = rollback.hadToolCallsPrior;
-  rollback.state.refused = false;
-  rollback.deferredEvents.length = 0;
-  rollback.loopDetector.restore(rollback.checkpoint.loopDetection);
-  rollback.todoContinuationService.restore(
-    rollback.checkpoint.todoContinuation,
-  );
 }
 
 function normalizeTodoSnapshotEntry(todo: Todo): Todo {
@@ -241,6 +157,203 @@ const CONTINUE_REQUEST_TEXT =
  */
 function toAgentMessageInput(input: AgentRequestInput): AgentMessageInput {
   return input;
+}
+
+/**
+ * Runs the complexity analysis over the user message and appends the
+ * task-list reminder to the request when the analysis produced one.
+ */
+function applyComplexityAnalysis(
+  request: IContent[],
+  todoContinuationService: TodoContinuationService,
+  complexityAnalyzer: ComplexityAnalyzer,
+  getSessionTurnCount: () => number,
+): { request: AgentMessageInput; baseRequest: AgentMessageInput } {
+  let shouldAppendTodoSuffix = false;
+
+  if (request.length > 0) {
+    const userMessage = iContentFromAgentMessageInput(request)
+      .flatMap((content) => content.blocks)
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text)
+      .join(' ')
+      .trim();
+
+    if (userMessage.length > 0) {
+      const analysis = complexityAnalyzer.analyzeComplexity(userMessage);
+      const complexityReminder =
+        todoContinuationService.processComplexityAnalysis(
+          analysis,
+          getSessionTurnCount(),
+        );
+      if (complexityReminder) shouldAppendTodoSuffix = true;
+    } else {
+      todoContinuationService.consecutiveComplexTurns = 0;
+    }
+  } else {
+    todoContinuationService.consecutiveComplexTurns = 0;
+  }
+
+  if (shouldAppendTodoSuffix) {
+    request = iContentFromAgentMessageInput(
+      todoContinuationService.appendTodoSuffixToRequest(request),
+    );
+  }
+
+  const baseRequest = iContentFromAgentMessageInput(request);
+  return { request, baseRequest };
+}
+
+/** Builds the follow-up task-list reminder request, if the state owes one. */
+async function buildFollowUpRequest(
+  todoContinuationService: TodoContinuationService,
+  latestSnapshot: Todo[],
+  activeTodos: Todo[],
+): Promise<AgentMessageInput | undefined> {
+  const previousSnapshot = todoContinuationService.lastTodoSnapshot ?? [];
+  const snapshotUnchanged = todoContinuationService.areTodoSnapshotsEqual(
+    previousSnapshot,
+    latestSnapshot,
+  );
+
+  const followUpReminder = (
+    await todoContinuationService.getTodoReminderForCurrentState({
+      todoSnapshot: latestSnapshot,
+      activeTodos,
+      escalate: snapshotUnchanged,
+    })
+  ).reminder;
+
+  todoContinuationService.lastTodoSnapshot = latestSnapshot;
+
+  if (!followUpReminder) {
+    todoContinuationService.toolCallReminderLevel = 'none';
+    todoContinuationService.toolActivityCount = 0;
+    return undefined;
+  }
+
+  return [{ type: 'text', text: followUpReminder }];
+}
+
+/**
+ * Snapshots the task-list tool call when the event carries one, so the
+ * continuation service sees the todos the model just requested.
+ */
+function handleTodoToolCall(
+  event: ServerAgentStreamEvent,
+  todoContinuationService: TodoContinuationService,
+  getSessionTurnCount: () => number,
+): void {
+  const rawEvent = event as unknown as {
+    type: AgentEventType;
+    value?: { name?: string; args?: { todos?: unknown } };
+  };
+  if (
+    rawEvent.type !== AgentEventType.ToolCallRequest ||
+    !todoContinuationService.isTodoToolCall(rawEvent.value?.name)
+  )
+    return;
+
+  todoContinuationService.setLastTodoToolTurn(getSessionTurnCount());
+  todoContinuationService.consecutiveComplexTurns = 0;
+
+  const args = rawEvent.value?.args;
+  const requestedTodos: Todo[] =
+    args && Array.isArray(args.todos) ? args.todos : [];
+  if (requestedTodos.length > 0) {
+    todoContinuationService.lastTodoSnapshot = requestedTodos.map((todo) =>
+      normalizeTodoSnapshotEntry(todo),
+    );
+  }
+}
+
+/**
+ * Applies one non-Retry stream event to the attempt accumulators and shared
+ * context: records activity, snapshots the task-list tool call, appends
+ * content to the response chunks. Returns the attempt-boundary presentation
+ * event, if any.
+ */
+function recordStreamEvent(
+  event: ServerAgentStreamEvent,
+  state: AttemptState,
+  ctx: StreamContext,
+  todoContinuationService: TodoContinuationService,
+  getSessionTurnCount: () => number,
+): ServerAgentStreamEvent | undefined {
+  recordAttemptActivity(event, state);
+  handleTodoToolCall(event, todoContinuationService, getSessionTurnCount);
+  if (event.type === AgentEventType.Content && event.value)
+    ctx.responseChunks.push(event.value);
+  return ctx.attemptBoundary.boundaryBefore(event);
+}
+
+/**
+ * Builds the {@link IterationResult} for an attempt whose stream completed
+ * without an early return. A nudge produced during a tool-calling turn stays
+ * pending on the detector: consuming it here would strand it, because the
+ * tool-call continuation path cannot deliver a user message on top of the
+ * committed tool_call blocks (issue #4155 review finding). The next attempt of
+ * this prompt picks it up at its own attempt end, when that turn ends without
+ * tool calls. A cancelled attempt has nothing committable either, so its
+ * nudge stays pending too.
+ */
+function completedIterationResult(
+  loopDetector: LoopDetectionService,
+  state: AttemptState,
+  deferredEvents: ServerAgentStreamEvent[],
+  outcome: ServerFinishedOutcome | undefined,
+): IterationResult {
+  return {
+    ...state,
+    earlyReturn: false,
+    deferredEvents,
+    outcome,
+    loopNudgeText:
+      state.hadToolCallsThisTurn || state.userCancelled
+        ? undefined
+        : loopDetector.consumePendingNudge(),
+  };
+}
+
+/**
+ * Deferred events safe to surface when the turn is retried with a synthetic
+ * user message: Content and Citation only, so events that were deferred for
+ * verdict confirmation do not leak into the retry.
+ */
+function* visibleDeferredEvents(
+  deferredEvents: ServerAgentStreamEvent[],
+): Generator<ServerAgentStreamEvent> {
+  for (const d of deferredEvents) {
+    if (d.type === AgentEventType.Content || d.type === AgentEventType.Citation)
+      yield d;
+  }
+}
+
+/** Resets the task-list continuation state after the turn's todos settle. */
+function resetTodoState(
+  todoContinuationService: TodoContinuationService,
+  latestSnapshot: Todo[],
+): void {
+  todoContinuationService.lastTodoSnapshot = latestSnapshot;
+  todoContinuationService.toolCallReminderLevel = 'none';
+  todoContinuationService.toolActivityCount = 0;
+}
+
+/** Builds the early {@link IterationResult} for an attempt that ended early. */
+function earlyIterResult(
+  hadToolCalls: boolean,
+  overrides?: Partial<
+    Omit<IterationResult, 'earlyReturn' | 'hadToolCallsThisTurn'>
+  >,
+): IterationResult {
+  return {
+    earlyReturn: true,
+    hadToolCallsThisTurn: hadToolCalls,
+    hadThinking: false,
+    hadContent: false,
+    deferredEvents: [],
+    ...overrides,
+  };
 }
 
 export class MessageStreamOrchestrator {
@@ -489,7 +602,7 @@ export class MessageStreamOrchestrator {
       }));
 
       if (retryCount === 0) {
-        const analyzed = this._applyComplexityAnalysis(
+        const analyzed = applyComplexityAnalysis(
           iterRequest,
           todoContinuationService,
           complexityAnalyzer,
@@ -552,7 +665,7 @@ export class MessageStreamOrchestrator {
     if (await loopDetector.turnStarted(signal)) {
       yield { type: AgentEventType.LoopDetected };
       yield* this._fireAfterHookAndEmitClearContext(ctx);
-      return this._earlyIterResult(hadToolCallsPrior);
+      return earlyIterResult(hadToolCallsPrior);
     }
     const rollback = createAttemptRollbackContext(
       ctx,
@@ -570,7 +683,7 @@ export class MessageStreamOrchestrator {
       if (eventLoopDetected) {
         yield { type: AgentEventType.LoopDetected };
         yield* this._fireAfterHookAndEmitClearContext(ctx);
-        return this._earlyIterResult(state.hadToolCallsThisTurn, {
+        return earlyIterResult(state.hadToolCallsThisTurn, {
           hadThinking: state.hadThinking,
           hadContent: state.hadContent,
           deferredEvents,
@@ -588,14 +701,15 @@ export class MessageStreamOrchestrator {
         continue;
       }
 
-      recordAttemptActivity(event, state);
       if (event.type === AgentEventType.Finished && event.value.outcome)
         finishedOutcome = event.value.outcome;
-      this._handleTodoToolCall(event, todoContinuationService);
-      if (event.type === AgentEventType.Content && event.value)
-        ctx.responseChunks.push(event.value);
-
-      const boundary = ctx.attemptBoundary.boundaryBefore(event);
+      const boundary = recordStreamEvent(
+        event,
+        state,
+        ctx,
+        todoContinuationService,
+        () => this.deps.getSessionTurnCount(),
+      );
       if (boundary !== undefined) yield boundary;
 
       if (todoContinuationService.shouldDeferStreamEvent(event)) {
@@ -611,36 +725,18 @@ export class MessageStreamOrchestrator {
         signal,
         ctx,
         deferredEvents,
-        {
-          hadToolCallsThisTurn: state.hadToolCallsThisTurn,
-          hadThinking: state.hadThinking,
-          hadContent: state.hadContent,
-        },
+        state,
         initialRequest,
       );
       if (terminalResult) return terminalResult;
     }
 
-    return Object.assign(
-      { earlyReturn: false, deferredEvents, outcome: finishedOutcome },
+    return completedIterationResult(
+      loopDetector,
       state,
+      deferredEvents,
+      finishedOutcome,
     );
-  }
-
-  private _earlyIterResult(
-    hadToolCalls: boolean,
-    overrides?: Partial<
-      Omit<IterationResult, 'earlyReturn' | 'hadToolCallsThisTurn'>
-    >,
-  ): IterationResult {
-    return {
-      earlyReturn: true,
-      hadToolCallsThisTurn: hadToolCalls,
-      hadThinking: false,
-      hadContent: false,
-      deferredEvents: [],
-      ...overrides,
-    };
   }
 
   private async *_evaluatePostTurn(
@@ -650,6 +746,39 @@ export class MessageStreamOrchestrator {
   ): AsyncGenerator<ServerAgentStreamEvent, PostTurnResult> {
     if (iter.refused === true) {
       return yield* finishWithRefusal(this.deps, iter.deferredEvents, ctx);
+    }
+
+    // Loop-nudge delivery (issue #4155): the detector owes the prompt a
+    // nudge as the next end-of-context user message. This preempts every
+    // other continuation path — the whole point is that the model changes
+    // approach now, and the retry loop bounds the delivery like the other
+    // recoveries.
+    //
+    // The capture site above owns the invariant: loopNudgeText is only
+    // produced when the attempt neither called tools nor was cancelled, so
+    // no second guard belongs here — a tool-calling turn commits an AI
+    // message with tool_call blocks to history, and a user message on top
+    // of unanswered tool_call blocks is rejected by most providers.
+    if (iter.loopNudgeText !== undefined) {
+      const newRetry = retryCount + 1;
+      if (newRetry >= MAX_RETRIES) {
+        this.deps.logger.debug(
+          () =>
+            `[stream:loop-nudge] max retries reached; ending turn without nudge`,
+        );
+        for (const d of iter.deferredEvents) yield d;
+        return { done: true, retryCount: newRetry, newBaseRequest: undefined };
+      }
+      this.deps.logger.debug(
+        () =>
+          `[stream:loop-nudge] delivering sequence-loop nudge; retry=${newRetry}/${MAX_RETRIES}`,
+      );
+      for (const d of visibleDeferredEvents(iter.deferredEvents)) yield d;
+      return {
+        done: false,
+        retryCount: newRetry,
+        newBaseRequest: [{ type: 'text', text: iter.loopNudgeText }],
+      };
     }
 
     if (iter.hadToolCallsThisTurn) {
@@ -673,13 +802,7 @@ export class MessageStreamOrchestrator {
         for (const d of iter.deferredEvents) yield d;
         return { done: true, retryCount: newRetry, newBaseRequest: undefined };
       }
-      for (const d of iter.deferredEvents) {
-        if (
-          d.type === AgentEventType.Content ||
-          d.type === AgentEventType.Citation
-        )
-          yield d;
-      }
+      for (const d of visibleDeferredEvents(iter.deferredEvents)) yield d;
       return {
         done: false,
         retryCount: newRetry,
@@ -709,7 +832,7 @@ export class MessageStreamOrchestrator {
 
     if (!todosStillPending && !hasPendingReminder) {
       for (const d of iter.deferredEvents) yield d;
-      this._resetTodoState(todoContinuationService, latestSnapshot);
+      resetTodoState(todoContinuationService, latestSnapshot);
       const afterOut = yield* this._fireAfterHookAndEmitClearContext(ctx);
       yield* sendAfterAgentDecision(
         sendMessageStream,
@@ -723,13 +846,13 @@ export class MessageStreamOrchestrator {
     const newRetry = retryCount + 1;
     if (newRetry >= MAX_RETRIES) {
       for (const d of iter.deferredEvents) yield d;
-      this._resetTodoState(todoContinuationService, latestSnapshot);
+      resetTodoState(todoContinuationService, latestSnapshot);
       yield* this._fireAfterHookAndEmitClearContext(ctx);
       return { done: true, retryCount: newRetry, newBaseRequest: undefined };
     }
 
     if (!hasPendingReminder) {
-      const newBase = await this._buildFollowUpRequest(
+      const newBase = await buildFollowUpRequest(
         todoContinuationService,
         latestSnapshot,
         activeTodos,
@@ -780,106 +903,6 @@ export class MessageStreamOrchestrator {
     return { done: true, retryCount: 0, newBaseRequest: undefined };
   }
 
-  private async _buildFollowUpRequest(
-    todoContinuationService: TodoContinuationService,
-    latestSnapshot: Todo[],
-    activeTodos: Todo[],
-  ): Promise<AgentMessageInput | undefined> {
-    const previousSnapshot = todoContinuationService.lastTodoSnapshot ?? [];
-    const snapshotUnchanged = todoContinuationService.areTodoSnapshotsEqual(
-      previousSnapshot,
-      latestSnapshot,
-    );
-
-    const followUpReminder = (
-      await todoContinuationService.getTodoReminderForCurrentState({
-        todoSnapshot: latestSnapshot,
-        activeTodos,
-        escalate: snapshotUnchanged,
-      })
-    ).reminder;
-
-    todoContinuationService.lastTodoSnapshot = latestSnapshot;
-
-    if (!followUpReminder) {
-      todoContinuationService.toolCallReminderLevel = 'none';
-      todoContinuationService.toolActivityCount = 0;
-      return undefined;
-    }
-
-    return [{ type: 'text', text: followUpReminder }];
-  }
-
-  private _applyComplexityAnalysis(
-    request: IContent[],
-    todoContinuationService: TodoContinuationService,
-    complexityAnalyzer: ComplexityAnalyzer,
-    getSessionTurnCount: () => number,
-  ): { request: AgentMessageInput; baseRequest: AgentMessageInput } {
-    let shouldAppendTodoSuffix = false;
-
-    if (request.length > 0) {
-      const userMessage = iContentFromAgentMessageInput(request)
-        .flatMap((content) => content.blocks)
-        .filter((block) => block.type === 'text')
-        .map((block) => block.text)
-        .join(' ')
-        .trim();
-
-      if (userMessage.length > 0) {
-        const analysis = complexityAnalyzer.analyzeComplexity(userMessage);
-        const complexityReminder =
-          todoContinuationService.processComplexityAnalysis(
-            analysis,
-            getSessionTurnCount(),
-          );
-        if (complexityReminder) shouldAppendTodoSuffix = true;
-      } else {
-        todoContinuationService.consecutiveComplexTurns = 0;
-      }
-    } else {
-      todoContinuationService.consecutiveComplexTurns = 0;
-    }
-
-    if (shouldAppendTodoSuffix) {
-      request = iContentFromAgentMessageInput(
-        todoContinuationService.appendTodoSuffixToRequest(request),
-      );
-    }
-
-    const baseRequest = iContentFromAgentMessageInput(request);
-    return { request, baseRequest };
-  }
-
-  private _handleTodoToolCall(
-    event: ServerAgentStreamEvent,
-    todoContinuationService: TodoContinuationService,
-  ): void {
-    const rawEvent = event as unknown as {
-      type: AgentEventType;
-      value?: { name?: string; args?: { todos?: unknown } };
-    };
-    if (
-      rawEvent.type !== AgentEventType.ToolCallRequest ||
-      !todoContinuationService.isTodoToolCall(rawEvent.value?.name)
-    )
-      return;
-
-    todoContinuationService.setLastTodoToolTurn(
-      this.deps.getSessionTurnCount(),
-    );
-    todoContinuationService.consecutiveComplexTurns = 0;
-
-    const args = rawEvent.value?.args;
-    const requestedTodos: Todo[] =
-      args && Array.isArray(args.todos) ? args.todos : [];
-    if (requestedTodos.length > 0) {
-      todoContinuationService.lastTodoSnapshot = requestedTodos.map((todo) =>
-        normalizeTodoSnapshotEntry(todo),
-      );
-    }
-  }
-
   private _buildModelInfo(
     modelParameters?: AdmittedModelParameters,
   ): ModelInfo {
@@ -899,15 +922,6 @@ export class MessageStreamOrchestrator {
     if (!force && key === this.#lastModelIdentity) return;
     this.#lastModelIdentity = key;
     yield { type: AgentEventType.ModelInfo, value: info };
-  }
-
-  private _resetTodoState(
-    todoContinuationService: TodoContinuationService,
-    latestSnapshot: Todo[],
-  ): void {
-    todoContinuationService.lastTodoSnapshot = latestSnapshot;
-    todoContinuationService.toolCallReminderLevel = 'none';
-    todoContinuationService.toolActivityCount = 0;
   }
 
   /**

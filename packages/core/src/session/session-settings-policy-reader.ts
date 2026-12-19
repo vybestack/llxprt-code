@@ -153,12 +153,18 @@ export function readLoopDetectionPolicy(
     const value = settings.get(key);
     return typeof value === 'number' ? value : undefined;
   };
-  const enabled = settings.get('loopDetectionEnabled');
+  const readBoolean = (key: string): boolean | undefined => {
+    const value = settings.get(key);
+    return typeof value === 'boolean' ? value : undefined;
+  };
   return Object.freeze({
-    loopDetectionEnabled: typeof enabled === 'boolean' ? enabled : undefined,
+    loopDetectionEnabled: readBoolean('loopDetectionEnabled'),
     maxTurnsPerPrompt: number('maxTurnsPerPrompt'),
     toolCallLoopThreshold: number('toolCallLoopThreshold'),
     contentLoopThreshold: number('contentLoopThreshold'),
+    toolCallCycleWindow: number('toolCallCycleWindow'),
+    toolCallCycleMaxPeriod: number('toolCallCycleMaxPeriod'),
+    toolCallCycleNudge: readBoolean('toolCallCycleNudge'),
   });
 }
 

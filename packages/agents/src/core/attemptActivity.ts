@@ -17,6 +17,8 @@ export interface AttemptState {
   hadToolCallsThisTurn: boolean;
   /** The attempt ended with a refusal (issue #4036). */
   refused: boolean;
+  /** The stream emitted UserCancelled (issue #4155 nudge guard). */
+  userCancelled: boolean;
 }
 
 export function recordAttemptActivity(
@@ -28,4 +30,5 @@ export function recordAttemptActivity(
   if (event.type === AgentEventType.Thought) state.hadThinking = true;
   if (event.type === AgentEventType.Content) state.hadContent = true;
   state.refused ||= isRefusalFinishEvent(event);
+  if (event.type === AgentEventType.UserCancelled) state.userCancelled = true;
 }

@@ -164,6 +164,9 @@ export interface ProfileEphemeralSettings {
   maxTurnsPerPrompt?: number;
   loopDetectionEnabled?: boolean;
   toolCallLoopThreshold?: number;
+  toolCallCycleWindow?: number;
+  toolCallCycleMaxPeriod?: number;
+  toolCallCycleNudge?: boolean;
   contentLoopThreshold?: number;
   dumpcontext?: 'now' | 'status' | 'on' | 'error' | 'off';
   emojifilter?: 'allowed' | 'auto' | 'warn' | 'error';
