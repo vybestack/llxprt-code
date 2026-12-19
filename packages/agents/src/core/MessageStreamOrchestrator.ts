@@ -632,7 +632,15 @@ export class MessageStreamOrchestrator {
         earlyReturn: false,
         deferredEvents,
         outcome: finishedOutcome,
-        loopNudgeText: loopDetector.consumePendingNudge(),
+        // A nudge produced during a tool-calling turn stays pending on the
+        // detector: consuming it here would strand it, because the
+        // tool-call continuation path cannot deliver a user message on top
+        // of the committed tool_call blocks (issue #4155 review finding).
+        // The next attempt of this prompt picks it up at its own attempt
+        // end, when that turn ends without tool calls.
+        loopNudgeText: state.hadToolCallsThisTurn
+          ? undefined
+          : loopDetector.consumePendingNudge(),
       },
       state,
     );
@@ -668,7 +676,14 @@ export class MessageStreamOrchestrator {
     // other continuation path — the whole point is that the model changes
     // approach now, and the retry loop bounds the delivery like the other
     // recoveries.
-    if (iter.loopNudgeText !== undefined) {
+    //
+    // The nudge may only ride as a newBaseRequest when this turn produced no
+    // tool calls: a tool-calling turn commits an AI message with tool_call
+    // blocks to history, and a user message on top of unanswered tool_call
+    // blocks is rejected by most providers (same guard as every other
+    // continuation path). The pending nudge stays on the detector and is
+    // delivered at the next opportunity within this retry loop.
+    if (iter.loopNudgeText !== undefined && !iter.hadToolCallsThisTurn) {
       const newRetry = retryCount + 1;
       if (newRetry >= MAX_RETRIES) {
         this.deps.logger.debug(
@@ -682,13 +697,7 @@ export class MessageStreamOrchestrator {
         () =>
           `[stream:loop-nudge] delivering sequence-loop nudge; retry=${newRetry}/${MAX_RETRIES}`,
       );
-      for (const d of iter.deferredEvents) {
-        if (
-          d.type === AgentEventType.Content ||
-          d.type === AgentEventType.Citation
-        )
-          yield d;
-      }
+      for (const d of this._visibleDeferredEvents(iter.deferredEvents)) yield d;
       return {
         done: false,
         retryCount: newRetry,
@@ -717,13 +726,7 @@ export class MessageStreamOrchestrator {
         for (const d of iter.deferredEvents) yield d;
         return { done: true, retryCount: newRetry, newBaseRequest: undefined };
       }
-      for (const d of iter.deferredEvents) {
-        if (
-          d.type === AgentEventType.Content ||
-          d.type === AgentEventType.Citation
-        )
-          yield d;
-      }
+      for (const d of this._visibleDeferredEvents(iter.deferredEvents)) yield d;
       return {
         done: false,
         retryCount: newRetry,
@@ -732,6 +735,23 @@ export class MessageStreamOrchestrator {
     }
 
     return yield* this._evaluateTodoContinuation(iter, retryCount, ctx);
+  }
+
+  /**
+   * Deferred events safe to surface when the turn is retried with a
+   * synthetic user message: Content and Citation only, so events that were
+   * deferred for verdict confirmation do not leak into the retry.
+   */
+  private *_visibleDeferredEvents(
+    deferredEvents: ServerAgentStreamEvent[],
+  ): Generator<ServerAgentStreamEvent> {
+    for (const d of deferredEvents) {
+      if (
+        d.type === AgentEventType.Content ||
+        d.type === AgentEventType.Citation
+      )
+        yield d;
+    }
   }
 
   private async *_evaluateTodoContinuation(

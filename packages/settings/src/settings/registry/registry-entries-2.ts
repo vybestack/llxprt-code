@@ -159,7 +159,7 @@ export const REGISTRY_ENTRIES_PART_2: readonly SettingSpec[] = deepFreezeTable<
       return {
         success: false,
         message:
-          'toolCallCycleMaxPeriod must be a positive integer or -1 for unlimited',
+          'toolCallCycleMaxPeriod must be a positive integer or -1 to disable sequence detection',
       };
     },
   },

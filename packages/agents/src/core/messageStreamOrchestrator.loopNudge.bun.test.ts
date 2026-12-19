@@ -31,7 +31,6 @@ import type { Config } from '@vybestack/llxprt-code-core/config/config.js';
 import type { DebugLogger } from '@vybestack/llxprt-code-core/debug/index.js';
 import type { ComplexityAnalyzer } from '@vybestack/llxprt-code-core/services/complexity-analyzer.js';
 import { Config as HostConfig } from '@vybestack/llxprt-code-core/config/config.js';
-import { SettingsService } from '@vybestack/llxprt-code-settings';
 import {
   LoopDetectionService,
   type LoopDetectionPolicy,
@@ -318,24 +317,41 @@ describe('MessageStreamOrchestrator — repeating tool-call sequence nudge (issu
     const { orchestrator } = buildHarness({
       loopDetector: detector,
       streams: [
-        // First stream: two full laps. The 8th call trips the first
-        // detection, which nudges instead of stopping: the stream keeps
-        // yielding through Finished and the nudge is delivered as the next
-        // request.
+        // Prompt turn 1: two full laps. Detection 1 fires at the 8th
+        // call, mid tool-calling turn; the nudge cannot ride as a
+        // follow-up on top of the committed tool_call blocks, so it
+        // stays pending on the detector and the turn finishes through
+        // the tool-call path.
         [...lapStream('a'), ...lapStream('b'), finishedEvent(VISIBLE())],
-        // Second stream (the nudge follow-up): two fresh full laps. The
-        // 8th call trips the second detection, whose stop verdict ends the
-        // run mid-stream.
+        // Prompt turn 2 (after the tool responses): the model answers
+        // with text and no tool calls; the pending nudge is delivered
+        // as the next end-of-context user message.
+        [finishedEvent(VISIBLE())],
+        // Prompt turn 3 (the nudge follow-up): two fresh full laps. The
+        // 8th call trips detection 2, whose stop verdict ends the run
+        // mid-stream.
         [...lapStream('c'), ...lapStream('d')],
       ],
     });
 
+    const first = await drain(orchestrator, 'prompt-1');
+    expect(first.requests).toHaveLength(1);
+    expect(
+      first.events.some((e) => e.type === AgentEventType.LoopDetected),
+    ).toBe(false);
+    // The nudge survived the tool-calling turn on the detector.
+    expect(detector.checkpoint().nudgeText).toBeDefined();
+    const firstToolCalls = first.events.filter(
+      (e) => e.type === AgentEventType.ToolCallRequest,
+    );
+    expect(firstToolCalls).toHaveLength(8);
+
     const { events, requests } = await drain(orchestrator, 'prompt-1');
 
-    // The follow-up request is the nudge, delivered as an end-of-context
-    // user message through the retry loop's newBaseRequest path.
-    expect(requests).toHaveLength(2);
-    const nudgeText = textOf(requests[1]);
+    // The second execute adds the text turn and the nudge follow-up; no
+    // request rides on top of the committed tool_call blocks.
+    expect(requests).toHaveLength(3);
+    const nudgeText = textOf(requests[2]);
     expect(nudgeText).toContain('Loop detected');
     expect(nudgeText).toContain('read_file');
     expect(nudgeText).toContain('4-call sequence');
@@ -348,10 +364,91 @@ describe('MessageStreamOrchestrator — repeating tool-call sequence nudge (issu
     const yieldedToolCalls = events.filter(
       (e) => e.type === AgentEventType.ToolCallRequest,
     );
-    // Both laps of stream 1 (8) plus the first 7 calls of stream 2; the
-    // 8th tripping call is deferred pending verdict confirmation and the
-    // stream ends without one.
-    expect(yieldedToolCalls).toHaveLength(15);
+    // The first 7 calls of the follow-up; the 8th tripping call is
+    // deferred pending verdict confirmation and the stream ends without
+    // one.
+    expect(yieldedToolCalls).toHaveLength(7);
+  });
+
+  it('defers a detection nudge produced during a tool-calling turn to the next post-turn evaluation', async () => {
+    const { detector } = makeRealLoopDetector({ toolCallLoopThreshold: -1 });
+    const { orchestrator } = buildHarness({
+      loopDetector: detector,
+      streams: [
+        // Turn 1: two full laps. Detection 1 fires at the 8th call, mid
+        // tool-calling turn, and stays pending on the detector.
+        [...lapStream('a'), ...lapStream('b'), finishedEvent(VISIBLE())],
+        // Turn 2: another tool-calling turn with no detection; the
+        // nudge stays pending.
+        [...lapStream('c'), finishedEvent(VISIBLE())],
+        // Turn 3: a text-only turn; its post-turn evaluation delivers
+        // the pending nudge.
+        [finishedEvent(VISIBLE())],
+        // Turn 4 (the nudge follow-up): two fresh full laps. Detection 2
+        // trips on the 8th call and its stop verdict ends the run
+        // mid-stream.
+        [...lapStream('d'), ...lapStream('e')],
+      ],
+    });
+
+    const first = await drain(orchestrator, 'prompt-1');
+    expect(first.requests).toHaveLength(1);
+    expect(
+      first.events.some((e) => e.type === AgentEventType.LoopDetected),
+    ).toBe(false);
+    expect(detector.checkpoint().nudgeText).toBeDefined();
+
+    // A second tool-calling turn: the nudge is not delivered on top of
+    // its tool_call blocks.
+    const second = await drain(orchestrator, 'prompt-1');
+    expect(second.requests).toHaveLength(2);
+    expect(textOf(second.requests[1])).not.toContain('Loop detected');
+    expect(detector.checkpoint().nudgeText).toBeDefined();
+
+    // The text-only turn delivers the pending nudge as its follow-up;
+    // the follow-up's fresh laps trip detection 2 and stop the run.
+    const third = await drain(orchestrator, 'prompt-1');
+    expect(third.requests).toHaveLength(4);
+    expect(textOf(third.requests[2])).not.toContain('Loop detected');
+    const nudgeText = textOf(third.requests[3]);
+    expect(nudgeText).toContain('Loop detected');
+    expect(nudgeText).toContain('read_file');
+    const loopDetected = third.events.filter(
+      (e) => e.type === AgentEventType.LoopDetected,
+    );
+    expect(loopDetected).toHaveLength(1);
+  });
+
+  it('ends the turn without unbounded retries when the nudge keeps being owed', async () => {
+    const { orchestrator } = buildHarness({
+      loopDetector: {
+        reset: vi.fn(),
+        turnStarted: vi.fn().mockResolvedValue(false),
+        check: vi.fn().mockReturnValue({
+          loopDetected: false,
+          stopRun: false,
+          nudgeText: undefined,
+        }),
+        consumePendingNudge: vi
+          .fn()
+          .mockReturnValue('Loop detected: the sequence keeps repeating.'),
+        checkpoint: vi.fn().mockReturnValue({}),
+        restore: vi.fn(),
+      } as unknown as LoopDetectionService,
+      streams: [
+        [finishedEvent(VISIBLE())],
+        [finishedEvent(VISIBLE())],
+        [finishedEvent(VISIBLE())],
+        [finishedEvent(VISIBLE())],
+      ],
+    });
+
+    const { requests } = await drain(orchestrator, 'prompt-1');
+
+    // The nudge branch bounds the delivery like the other recoveries:
+    // retryCount climbs 1, 2 and the turn ends at MAX_RETRIES without a
+    // fourth request.
+    expect(requests).toHaveLength(3);
   });
 
   it('clears the sequence window when a new user prompt starts', async () => {
@@ -366,19 +463,19 @@ describe('MessageStreamOrchestrator — repeating tool-call sequence nudge (issu
           toolCall('b-0', 'read_file', { file_path: '/a' }),
           finishedEvent(VISIBLE()),
         ],
-        // Prompt 2: without the _preflight reset the carried-over window
-        // would make the next four calls trip the first detection and burn
-        // a retry on a nudge. With the reset, only the two scripted calls
-        // are seen and the turn ends cleanly.
-        [
-          toolCall('c-0', 'run_shell_command', { command: 'bun test' }),
-          finishedEvent(VISIBLE()),
-        ],
+        // Prompt 2: without the _preflight reset the carried tail
+        // (A,B,C,D,A) plus these two fresh laps would trip the first
+        // detection: at c-2 the window is [B,C,D,A,B,C] with a trailing
+        // run of 2 >= p, firing a nudge follow-up. With the reset the
+        // window starts empty and two fresh laps stay under the 2p
+        // threshold, so the turn ends cleanly.
+        [...lapStream('c'), ...lapStream('d'), finishedEvent(VISIBLE())],
       ],
     });
 
     await drain(orchestrator, 'prompt-1');
     expect(lastPromptId.current).toBe('prompt-1');
+    const prompt1RunCount = mockTurnRun.mock.calls.length;
 
     // A second execute with a new prompt id goes through the _preflight
     // reset path; the previously tracked calls must be gone.
@@ -392,10 +489,11 @@ describe('MessageStreamOrchestrator — repeating tool-call sequence nudge (issu
     )) {
       events.push(event);
     }
+    // Exactly one Turn.run for prompt 2: no detection fired, so no nudge
+    // follow-up was injected (a detection would have triggered one).
+    expect(mockTurnRun.mock.calls.length - prompt1RunCount).toBe(1);
     expect(events.some((e) => e.type === AgentEventType.LoopDetected)).toBe(
       false,
     );
-    // One Turn.run per prompt: no nudge follow-up was injected.
-    expect(mockTurnRun).toHaveBeenCalledTimes(2);
   });
 });

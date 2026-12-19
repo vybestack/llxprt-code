@@ -68,6 +68,34 @@ function copyCycleCalls(
   return source.map((call) => ({ ...call }));
 }
 
+const NUDGE_ARGUMENT_MAX_LENGTH = 80;
+const NUDGE_SUMMARY_MAX_LENGTH = 600;
+
+/**
+ * Renders one tool-call argument value for the nudge text. Primitives are
+ * stringified directly; non-primitives use a compact JSON rendering so an
+ * object never degrades to "[object Object]". Both are length-capped so a
+ * huge argument cannot flood the prompt.
+ */
+function renderNudgeArgumentValue(value: unknown): string {
+  const rendered =
+    typeof value === 'object' && value !== null
+      ? JSON.stringify(value)
+      : String(value);
+  return truncateForNudge(rendered, NUDGE_ARGUMENT_MAX_LENGTH);
+}
+
+/** Renders the argument map of one call as `key=value` pairs. */
+function renderArgsSummary(args: Record<string, unknown>): string {
+  return Object.entries(args)
+    .map(([key, value]) => `${key}=${renderNudgeArgumentValue(value)}`)
+    .join(', ');
+}
+
+function truncateForNudge(text: string, maxLength: number): string {
+  return text.length <= maxLength ? text : `${text.slice(0, maxLength)}…`;
+}
+
 /**
  * Counts non-overlapping occurrences of a literal substring.
  */
@@ -262,7 +290,7 @@ export class LoopDetectionService {
     }
     if (typeof value === 'object' && value !== null) {
       const entries = Object.entries(value as Record<string, unknown>)
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .sort(([a], [b]) => (a < b ? -1 : 1))
         .map(
           ([key, item]) => `${JSON.stringify(key)}:${this.sortedJson(item)}`,
         );
@@ -278,9 +306,11 @@ export class LoopDetectionService {
   }
 
   /**
-   * Processes a stream event and checks for loop conditions.
-   * @param event - The stream event to process
-   * @returns true if a loop is detected, false otherwise
+   * Processes a stream event and reports whether a loop was detected.
+   *
+   * `true` means "loop detected", NOT "run stopped": a nudge-only verdict
+   * (the first tool-call-sequence detection, issue #4155) also returns
+   * true. {@link check} is the verdict API that distinguishes the two.
    */
   addAndCheck(event: ServerAgentStreamEvent): boolean {
     return this.check(event).loopDetected;
@@ -454,6 +484,16 @@ export class LoopDetectionService {
     if (this.sequenceDetections === 1 && nudgeEnabled) {
       this.nudgeText = this.buildSequenceNudge(period, repeatedLap);
       this.cycleCalls = [];
+      // Nudged loops are observable too: log before returning the verdict
+      // so telemetry counts every sequence detection, not just stops.
+      logLoopDetected(
+        this.config,
+        new LoopDetectedEvent(
+          LoopType.REPEATING_TOOL_CALL_SEQUENCE,
+          this.promptId,
+        ),
+        this.readTelemetry(),
+      );
       return {
         loopDetected: true,
         stopRun: false,
@@ -478,14 +518,9 @@ export class LoopDetectionService {
   ): string {
     const lap = repeatedLap.slice(repeatedLap.length - period);
     const summary = lap
-      .map(
-        (call) =>
-          `${call.name} (${Object.entries(call.args)
-            .map(([key, value]) => `${key}=${String(value)}`)
-            .join(', ')})`,
-      )
+      .map((call) => `${call.name} (${renderArgsSummary(call.args)})`)
       .join(', ');
-    return `Loop detected: the model is repeating itself. The same ${period}-call sequence has now run twice. Repeated: ${summary}. If this continues the job will fail. Change your approach now.`;
+    return `Loop detected: the model is repeating itself. The same ${period}-call sequence has now run twice. Repeated: ${truncateForNudge(summary, NUDGE_SUMMARY_MAX_LENGTH)}. If this continues the job will fail. Change your approach now.`;
   }
 
   /**
