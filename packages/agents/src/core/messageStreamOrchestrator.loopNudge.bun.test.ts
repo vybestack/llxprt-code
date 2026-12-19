@@ -429,7 +429,7 @@ describe('MessageStreamOrchestrator — repeating tool-call sequence nudge (issu
     expect(loopDetected).toHaveLength(1);
   });
 
-  it('keeps the pending nudge on a cancelled attempt with nothing committable', async () => {
+  it('does not consume the pending nudge on a cancelled attempt', async () => {
     const detectorStub = createLoopDetectorStub();
     const consumePendingNudge = stubConsumePendingNudge(detectorStub);
     consumePendingNudge.mockReturnValue(
@@ -439,10 +439,12 @@ describe('MessageStreamOrchestrator — repeating tool-call sequence nudge (issu
       loopDetector: detectorStub,
       streams: [
         // A cancelled attempt: UserCancelled and nothing committable.
-        [{ type: AgentEventType.UserCancelled }],
+        // The nudge must stay pending, not be consumed for a turn that
+        // can neither continue nor commit.
+        [{ type: AgentEventType.UserCancelled }, finishedEvent(VISIBLE())],
         // The retry loop keeps re-running (the nudge stays owed), each
         // attempt cancelled the same way.
-        [{ type: AgentEventType.UserCancelled }],
+        [{ type: AgentEventType.UserCancelled }, finishedEvent(VISIBLE())],
         [{ type: AgentEventType.UserCancelled }],
         [{ type: AgentEventType.UserCancelled }],
       ],
@@ -450,9 +452,9 @@ describe('MessageStreamOrchestrator — repeating tool-call sequence nudge (issu
 
     await drain(orchestrator, 'prompt-1');
 
-    // The cancelled attempt produced no committable output, so the pending
-    // nudge must never be consumed: a later attempt (or prompt) that does
-    // complete can still deliver it.
+    // The cancelled attempts produced no committable output, so the
+    // pending nudge must never be consumed: a later attempt (or prompt)
+    // that does complete can still deliver it.
     expect(consumePendingNudge).not.toHaveBeenCalled();
   });
 

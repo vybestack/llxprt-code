@@ -681,13 +681,12 @@ export class MessageStreamOrchestrator {
     // approach now, and the retry loop bounds the delivery like the other
     // recoveries.
     //
-    // The nudge may only ride as a newBaseRequest when this turn produced no
-    // tool calls: a tool-calling turn commits an AI message with tool_call
-    // blocks to history, and a user message on top of unanswered tool_call
-    // blocks is rejected by most providers (same guard as every other
-    // continuation path). The pending nudge stays on the detector and is
-    // delivered at the next opportunity within this retry loop.
-    if (iter.loopNudgeText !== undefined && !iter.hadToolCallsThisTurn) {
+    // The capture site above owns the invariant: loopNudgeText is only
+    // produced when the attempt neither called tools nor was cancelled, so
+    // no second guard belongs here — a tool-calling turn commits an AI
+    // message with tool_call blocks to history, and a user message on top
+    // of unanswered tool_call blocks is rejected by most providers.
+    if (iter.loopNudgeText !== undefined) {
       const newRetry = retryCount + 1;
       if (newRetry >= MAX_RETRIES) {
         this.deps.logger.debug(

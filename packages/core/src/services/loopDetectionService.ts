@@ -76,8 +76,8 @@ const NUDGE_SUMMARY_MAX_LENGTH = 600;
 /**
  * Renders one tool-call argument value for the nudge text. Primitives are
  * stringified directly; non-primitives use a compact JSON rendering so an
- * object never degrades to "[object Object]". Both are length-capped so a
- * huge argument cannot flood the prompt.
+ * object never degrades to "[object Object]". The cap is applied to the
+ * rendered string, so the per-value bound holds on the final text.
  */
 function renderNudgeArgumentValue(value: unknown): string {
   const rendered =
@@ -439,9 +439,9 @@ export class LoopDetectionService {
    *
    * A period only counts when its two-lap window reaches
    * {@link MIN_SEQUENCE_WINDOW} calls: a period-2 pattern trips after just
-   * four calls, which is normal verify/fix alternation, not a loop. A
-   * pure A,B,A,B key stream stays excluded by the single-distinct-key lap
-   * rule below; periods 3 and up (window >= 6) trip as before.
+   * four calls, which is normal verify/fix alternation, not a loop. The
+   * single-distinct-key lap rule excludes A,A-style runs (period 1 in
+   * disguise); periods 3 and up trip once their window reaches 6 calls.
    */
   private checkSequenceLoop(
     key: string,
@@ -453,12 +453,14 @@ export class LoopDetectionService {
     if (maxPeriod === -1) {
       return NO_DETECTION;
     }
-    // Clamped because slice(-0) returns the whole array; the registry
-    // validate is not enforced on writeUserParameter.
-    const window = Math.max(
-      1,
-      this.readPolicy().toolCallCycleWindow ?? DEFAULT_TOOL_CALL_CYCLE_WINDOW,
-    );
+    // Clamped because slice(-0) returns the whole array and NaN defeats
+    // every comparison; the registry validate is not enforced on
+    // writeUserParameter.
+    const configuredWindow =
+      this.readPolicy().toolCallCycleWindow ?? DEFAULT_TOOL_CALL_CYCLE_WINDOW;
+    const window = Number.isFinite(configuredWindow)
+      ? Math.max(1, Math.trunc(configuredWindow))
+      : DEFAULT_TOOL_CALL_CYCLE_WINDOW;
     this.cycleCalls.push({ key, name: toolCall.name, args: toolCall.args });
     if (this.cycleCalls.length > window) {
       this.cycleCalls = this.cycleCalls.slice(-window);
@@ -495,26 +497,7 @@ export class LoopDetectionService {
     repeatedLap: ReadonlyArray<TrackedToolCall>,
   ): LoopDetectionVerdict {
     this.sequenceDetections++;
-    const nudgeEnabled = this.readPolicy().toolCallCycleNudge ?? true;
-    if (this.sequenceDetections === 1 && nudgeEnabled) {
-      this.nudgeText = this.buildSequenceNudge(period, repeatedLap);
-      this.cycleCalls = [];
-      // Nudged loops are observable too: log before returning the verdict
-      // so telemetry counts every sequence detection, not just stops.
-      logLoopDetected(
-        this.config,
-        new LoopDetectedEvent(
-          LoopType.REPEATING_TOOL_CALL_SEQUENCE,
-          this.promptId,
-        ),
-        this.readTelemetry(),
-      );
-      return {
-        loopDetected: true,
-        stopRun: false,
-        nudgeText: this.nudgeText,
-      };
-    }
+    // Every sequence detection is observable, whether it nudges or stops.
     logLoopDetected(
       this.config,
       new LoopDetectedEvent(
@@ -523,7 +506,21 @@ export class LoopDetectionService {
       ),
       this.readTelemetry(),
     );
+    const nudgeEnabled = this.readPolicy().toolCallCycleNudge ?? true;
+    if (this.sequenceDetections === 1 && nudgeEnabled) {
+      this.nudgeText = this.buildSequenceNudge(period, repeatedLap);
+      this.cycleCalls = [];
+      return {
+        loopDetected: true,
+        stopRun: false,
+        nudgeText: this.nudgeText,
+      };
+    }
     this.loopDetected = true;
+    // The run is ending: drop the window and any nudge a previous
+    // detection left pending so it cannot be delivered for a dead run.
+    this.cycleCalls = [];
+    this.nudgeText = undefined;
     return { loopDetected: true, stopRun: true, nudgeText: undefined };
   }
 
