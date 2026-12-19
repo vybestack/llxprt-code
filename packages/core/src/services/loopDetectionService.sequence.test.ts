@@ -28,6 +28,7 @@ describe('LoopDetectionService sequence detection (issue #4155)', () => {
     mockConfig = new Config({
       sessionId: 'loop-sequence',
       targetDir: process.cwd(),
+      cwd: process.cwd(),
       model: 'test',
       debugMode: false,
     });
@@ -128,18 +129,21 @@ describe('LoopDetectionService sequence detection (issue #4155)', () => {
     expect(loggers.logLoopDetected).not.toHaveBeenCalled();
   });
 
-  it('does not trip a period-2 alternation before the p=4 window closes', () => {
+  it('never trips a pure period-2 alternation, not even via p=4', () => {
     settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
     // A,B is the canonical period-2 loop. The p=2 view never trips on
     // its own (its two-lap window of 4 calls stays below the
-    // significance floor), and while only one lap is present the
-    // detector stays quiet. An 8-call A,B window is two laps of the
-    // period-4 sequence A,B,A,B and the p=4 view catches it.
+    // significance floor), and the p=4 view must not catch it through
+    // the sub-lap multiple either: A,B,A,B,A,B,A,B is normal
+    // verify/fix alternation, so the detector stays quiet through many
+    // laps.
     const lap = [
       ['read_file', { file_path: '/a' }],
       ['run_shell_command', { command: 'bun test' }],
     ] as const;
-    expect(feedLap(lap).every((v) => !v.loopDetected)).toBe(true);
+    for (let round = 0; round < 5; round++) {
+      expect(feedLap(lap).every((v) => !v.loopDetected)).toBe(true);
+    }
     expect(loggers.logLoopDetected).not.toHaveBeenCalled();
   });
 
