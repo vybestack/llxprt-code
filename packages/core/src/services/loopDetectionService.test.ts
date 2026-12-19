@@ -16,6 +16,7 @@ import type {
 import { AgentEventType } from '../core/turn.js';
 import * as loggers from '../telemetry/loggers.js';
 import { LoopType } from '../telemetry/types.js';
+import type { LoopDetectionVerdict } from './loopDetectionService.js';
 import { LoopDetectionService } from './loopDetectionService.js';
 
 void vi.mock('../telemetry/loggers.js', () => ({
@@ -109,20 +110,17 @@ describe('LoopDetectionService', () => {
     });
 
     it('should not detect a loop for different tool calls', () => {
-      const event1 = createToolCallRequestEvent('testTool', {
-        param: 'value1',
-      });
-      const event2 = createToolCallRequestEvent('testTool', {
-        param: 'value2',
-      });
-      const event3 = createToolCallRequestEvent('anotherTool', {
-        param: 'value1',
-      });
+      // Issue #4155: a call pattern that genuinely repeats (here a 3-call
+      // lap) is now detected as a repeating sequence, so this keeps the
+      // original intent — distinct, non-repeating calls stay quiet — by
+      // varying each call instead of cycling a fixed lap.
+      const eventFor = (index: number): ServerToolCallRequestEvent =>
+        createToolCallRequestEvent('testTool', { param: `value${index}` });
 
       for (let i = 0; i < DEFAULT_TOOL_CALL_LOOP_THRESHOLD - 2; i++) {
-        expect(service.addAndCheck(event1)).toBe(false);
-        expect(service.addAndCheck(event2)).toBe(false);
-        expect(service.addAndCheck(event3)).toBe(false);
+        expect(service.addAndCheck(eventFor(i * 3))).toBe(false);
+        expect(service.addAndCheck(eventFor(i * 3 + 1))).toBe(false);
+        expect(service.addAndCheck(eventFor(i * 3 + 2))).toBe(false);
       }
     });
 
@@ -728,6 +726,203 @@ describe('LoopDetectionService', () => {
       expect(service.addAndCheck(otherEvent)).toBe(false);
       expect(service.addAndCheck(otherEvent)).toBe(false);
     });
+  });
+});
+describe('LoopDetectionService sequence detection (issue #4155)', () => {
+  let service: LoopDetectionService;
+  let mockConfig: Config;
+  let settingsOwner: SessionSettingsOwner;
+
+  beforeEach(() => {
+    mockConfig = new Config({
+      sessionId: 'loop-sequence',
+      targetDir: process.cwd(),
+      model: 'test',
+      debugMode: false,
+    });
+    settingsOwner = new SessionSettingsOwner(new SettingsService());
+    settingsOwner.bindTelemetry(mockConfig);
+    service = new LoopDetectionService(
+      mockConfig,
+      () => settingsOwner.readLoopDetectionPolicy(),
+      () => settingsOwner.telemetry,
+    );
+    service.reset('test-prompt');
+    vi.clearAllMocks();
+  });
+
+  afterEach(async () => {
+    await settingsOwner.dispose();
+    await mockConfig.dispose();
+  });
+
+  const tool = (
+    name: string,
+    args: Record<string, unknown>,
+  ): ServerAgentStreamEvent => ({
+    type: AgentEventType.ToolCallRequest,
+    value: {
+      name,
+      args,
+      callId: 'test-id',
+      isClientInitiated: false,
+      prompt_id: 'test-prompt-id',
+    },
+  });
+
+  const lapOfEight = [
+    ['read_file', { file_path: '/a' }],
+    ['search_file_content', { pattern: 'alpha' }],
+    ['read_file', { file_path: '/b' }],
+    ['search_file_content', { pattern: 'beta' }],
+    ['read_file', { file_path: '/c' }],
+    ['replace', { file_path: '/a', old_string: 'x', new_string: 'y' }],
+    ['run_shell_command', { command: 'bun test' }],
+    ['read_file', { file_path: '/d' }],
+  ] as const;
+
+  const feedLap = (
+    lap: ReadonlyArray<readonly [string, Record<string, unknown>]>,
+  ): LoopDetectionVerdict[] => {
+    const verdicts: LoopDetectionVerdict[] = [];
+    for (const [name, args] of lap) {
+      verdicts.push(service.check(tool(name, args)));
+    }
+    return verdicts;
+  };
+
+  it('trips a period-8 loop after two full laps and nudges first', () => {
+    settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
+    expect(feedLap(lapOfEight).some((v) => v.loopDetected)).toBe(false);
+    const firstDetection = feedLap(lapOfEight).find((v) => v.loopDetected);
+    expect(firstDetection).toBeDefined();
+    expect(firstDetection?.stopRun).toBe(false);
+    expect(firstDetection?.nudgeText).toContain('Loop detected');
+    expect(firstDetection?.nudgeText).toContain('read_file');
+    expect(firstDetection?.nudgeText).toContain('search_file_content');
+    expect(firstDetection?.nudgeText).toContain('file_path=');
+    // The orchestrator consumes the pending nudge exactly once.
+    expect(service.consumePendingNudge()).toBe(firstDetection?.nudgeText);
+    expect(service.consumePendingNudge()).toBeUndefined();
+  });
+
+  it('does not trip after a single lap', () => {
+    settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
+    expect(feedLap(lapOfEight).some((v) => v.loopDetected)).toBe(false);
+    expect(loggers.logLoopDetected).not.toHaveBeenCalled();
+  });
+
+  it('does not trip when one argument changes in the second lap', () => {
+    settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
+    const mutatedLap = lapOfEight.map(([name, args], index) =>
+      index === 3
+        ? (['search_file_content', { pattern: 'gamma' }] as const)
+        : ([name, args] as const),
+    );
+    feedLap(lapOfEight);
+    expect(feedLap(mutatedLap).some((v) => v.loopDetected)).toBe(false);
+    expect(loggers.logLoopDetected).not.toHaveBeenCalled();
+  });
+
+  it('matches keys regardless of argument key order', () => {
+    settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
+    // The second lap writes the same arguments with the object keys
+    // reordered; only sorted-key serialization can match them.
+    const lap = [
+      ['read_file', { file_path: '/a', offset: 1 }],
+      ['search_file_content', { pattern: 'alpha' }],
+    ] as const;
+    const reorderedLap = [
+      ['read_file', { offset: 1, file_path: '/a' }],
+      ['search_file_content', { pattern: 'alpha' }],
+    ] as const;
+    feedLap(lap);
+    const detection = feedLap(reorderedLap).find((v) => v.loopDetected);
+    expect(detection).toBeDefined();
+    expect(detection?.nudgeText).toContain('read_file');
+  });
+
+  it('stops the run on the second sequence detection in the same prompt', () => {
+    settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
+    // Detection 1 (nudge) trips at lap 2 and clears the window, so a fresh
+    // two laps are needed for detection 2, which stops the run.
+    feedLap(lapOfEight);
+    feedLap(lapOfEight);
+    feedLap(lapOfEight);
+    const stopVerdict = feedLap(lapOfEight).find((v) => v.loopDetected);
+    expect(stopVerdict?.stopRun).toBe(true);
+    expect(stopVerdict?.nudgeText).toBeUndefined();
+    expect(loggers.logLoopDetected).toHaveBeenCalledWith(
+      mockConfig,
+      expect.objectContaining({
+        'event.name': 'loop_detected',
+        loop_type: LoopType.REPEATING_TOOL_CALL_SEQUENCE,
+      }),
+      settingsOwner.telemetry,
+    );
+  });
+
+  it('stops on first detection when toolCallCycleNudge is false', () => {
+    settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
+    settingsOwner.writeUserParameter('toolCallCycleNudge', false);
+    feedLap(lapOfEight);
+    const firstDetection = feedLap(lapOfEight).find((v) => v.loopDetected);
+    expect(firstDetection).toBeDefined();
+    expect(firstDetection?.stopRun).toBe(true);
+    expect(firstDetection?.nudgeText).toBeUndefined();
+  });
+
+  it('disables sequence detection with toolCallCycleMaxPeriod -1', () => {
+    settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
+    settingsOwner.writeUserParameter('toolCallCycleMaxPeriod', -1);
+    for (let lap = 0; lap < 6; lap++) {
+      expect(feedLap(lapOfEight).some((v) => v.loopDetected)).toBe(false);
+    }
+    expect(loggers.logLoopDetected).not.toHaveBeenCalled();
+  });
+
+  it('clears everything on reset', () => {
+    settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
+    feedLap(lapOfEight);
+    service.reset('prompt-2');
+    expect(feedLap(lapOfEight).some((v) => v.loopDetected)).toBe(false);
+  });
+
+  it('round-trips cycle state through checkpoint/restore', () => {
+    settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
+    feedLap(lapOfEight);
+    const snapshot = service.checkpoint();
+    const firstDetection = feedLap(lapOfEight).find((v) => v.loopDetected);
+    expect(firstDetection).toBeDefined();
+    expect(firstDetection?.stopRun).toBe(false);
+    service.restore(snapshot);
+    // The restored attempt still owes the prompt a first-nudge: re-feeding
+    // the second lap after restore must trip as the first detection, not the
+    // second (the abandoned attempt's detection count must not survive).
+    const restoredDetection = feedLap(lapOfEight).find((v) => v.loopDetected);
+    expect(restoredDetection).toBeDefined();
+    expect(restoredDetection?.stopRun).toBe(false);
+  });
+
+  it('stops on the 6th identical call with a lowered period-1 threshold', () => {
+    settingsOwner.writeUserParameter('toolCallLoopThreshold', 6);
+    for (let i = 0; i < 5; i++) {
+      const verdict = service.check(tool('testTool', { param: 'value' }));
+      expect(verdict.loopDetected).toBe(false);
+      expect(verdict.stopRun).toBe(false);
+    }
+    const verdict = service.check(tool('testTool', { param: 'value' }));
+    expect(verdict.loopDetected).toBe(true);
+    expect(verdict.stopRun).toBe(true);
+    expect(verdict.nudgeText).toBeUndefined();
+    expect(loggers.logLoopDetected).toHaveBeenCalledWith(
+      mockConfig,
+      expect.objectContaining({
+        'event.name': 'loop_detected',
+        loop_type: LoopType.CONSECUTIVE_IDENTICAL_TOOL_CALLS,
+      }),
+      settingsOwner.telemetry,
+    );
   });
 });
 

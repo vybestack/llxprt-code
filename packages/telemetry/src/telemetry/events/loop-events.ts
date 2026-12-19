@@ -6,6 +6,7 @@
 
 export enum LoopType {
   CONSECUTIVE_IDENTICAL_TOOL_CALLS = 'consecutive_identical_tool_calls',
+  REPEATING_TOOL_CALL_SEQUENCE = 'repeating_tool_call_sequence',
   CHANTING_IDENTICAL_SENTENCES = 'chanting_identical_sentences',
   MAX_TURNS_EXCEEDED = 'max_turns_exceeded',
 }

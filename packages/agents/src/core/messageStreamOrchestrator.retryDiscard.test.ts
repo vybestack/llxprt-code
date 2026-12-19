@@ -150,7 +150,12 @@ function buildHarness(options: BuildOptions): Harness {
     loopDetector: {
       reset: vi.fn(),
       turnStarted: vi.fn().mockResolvedValue(false),
-      addAndCheck: vi.fn().mockReturnValue(false),
+      check: vi.fn().mockReturnValue({
+        loopDetected: false,
+        stopRun: false,
+        nudgeText: undefined,
+      }),
+      consumePendingNudge: vi.fn().mockReturnValue(undefined),
       checkpoint: vi.fn().mockReturnValue({}),
       restore: vi.fn(),
     } as unknown as LoopDetectionService,
