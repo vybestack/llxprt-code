@@ -442,8 +442,7 @@ describe('MessageStreamOrchestrator — repeating tool-call sequence nudge (issu
         // The nudge must stay pending, not be consumed for a turn that
         // can neither continue nor commit.
         [{ type: AgentEventType.UserCancelled }, finishedEvent(VISIBLE())],
-        // The retry loop keeps re-running (the nudge stays owed), each
-        // attempt cancelled the same way.
+        // More cancelled attempts while the nudge stays owed.
         [{ type: AgentEventType.UserCancelled }, finishedEvent(VISIBLE())],
         [{ type: AgentEventType.UserCancelled }],
         [{ type: AgentEventType.UserCancelled }],
