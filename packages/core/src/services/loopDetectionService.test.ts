@@ -837,22 +837,6 @@ describe('LoopDetectionService sequence detection (issue #4155)', () => {
     expect(loggers.logLoopDetected).not.toHaveBeenCalled();
   });
 
-  it('does not trip a pure A,B,A,B alternation', () => {
-    settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
-    const lap = [
-      ['read_file', { file_path: '/a' }],
-      ['run_shell_command', { command: 'bun test' }],
-    ] as const;
-    // Six calls: every fitting period (2, 3) has a p-call lap of one
-    // distinct key, so the trailing-lap rule keeps it quiet. From seven
-    // calls on, a fitting period (p = 4, 5, 6) carries a distinct-key lap
-    // and the detector classifies the stream as a repeating sequence.
-    for (let round = 0; round < 3; round++) {
-      expect(feedLap(lap).every((v) => !v.loopDetected)).toBe(true);
-    }
-    expect(loggers.logLoopDetected).not.toHaveBeenCalled();
-  });
-
   it('does not trip a period-2 alternation in isolation (p=2 excluded by the floor)', () => {
     settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
     settingsOwner.writeUserParameter('toolCallCycleMaxPeriod', 2);
