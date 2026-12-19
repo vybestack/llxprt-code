@@ -248,6 +248,20 @@ describe.skipIf(isWindows)(
         }
       });
     });
+
+    it('keeps a successful errexit body status when pgrep finds no processes', async () => {
+      await withTempDir(async (dir) => {
+        const tempFilePath = join(dir, 'pgrep.tmp');
+        const generated = buildCommandToExecute(
+          "set -e; printf 'control\\n'; true",
+          false,
+          tempFilePath,
+        );
+        const { status, stdout } = runInBash(generated, dir);
+        expect(stdout).toBe('control\n');
+        expect(status).toBe(0);
+      });
+    });
   },
 );
 
