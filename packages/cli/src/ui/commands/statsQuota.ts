@@ -14,11 +14,13 @@ import type { NetworkFetch } from '@vybestack/llxprt-code-core';
 import type { OAuthControl } from '../contexts/OAuthControlContext.js';
 import { DebugLogger } from '@vybestack/llxprt-code-telemetry';
 import {
+  AntigravityQuotaSummarySchema,
   CodexUsageInfoSchema,
   detectApiKeyProvider,
   detectApiKeyProviderFromName,
   fetchApiKeyQuota,
   formatAllUsagePeriods,
+  formatAntigravityUsage,
   formatCodexUsage,
 } from '@vybestack/llxprt-code-providers';
 import * as fs from 'fs/promises';
@@ -26,6 +28,13 @@ import * as path from 'path';
 import * as os from 'os';
 
 const logger = new DebugLogger('llxprt:cli:stats');
+
+/**
+ * The single user-facing "no quota" sentence shared by /quota and
+ * /stats quota so the two commands cannot drift as providers are added.
+ */
+export const NO_QUOTA_SUPPORTED_PROVIDERS =
+  'No quota information available. Supported providers: Claude Code (OAuth), Codex (OAuth), Google Antigravity (OAuth), Z.ai, Synthetic, Chutes, Kimi.';
 
 export type UsageMap = Map<string, Record<string, unknown>>;
 
@@ -183,64 +192,70 @@ function formatAnthropicLines(anthropicUsageInfo: UsageMap): string[] {
   return anthropicLines;
 }
 
-function formatCodexBucketLines(
-  bucket: string,
-  usageInfo: Record<string, unknown> | undefined,
-  codexUsageInfo: UsageMap,
-): string[] | null {
-  if (usageInfo === undefined) {
-    return null;
-  }
-  const parsed = CodexUsageInfoSchema.safeParse(usageInfo);
-  if (!parsed.success) {
-    logger.warn(`Invalid Codex usage info for bucket ${bucket}:`, parsed.error);
-    return null;
-  }
-  const lines = formatCodexUsage(parsed.data);
-  if (lines.length === 0) {
-    return null;
-  }
-  const target: string[] = [];
-  appendBucketLines(bucket, lines, codexUsageInfo, target);
-  return target;
-}
-
-function formatCodexLines(codexUsageInfo: UsageMap): string[] {
-  if (codexUsageInfo.size === 0) {
+/**
+ * Format one provider's bucket map into display lines, parameterized by the
+ * provider's usage schema parse and line formatter so every OAuth provider
+ * shares one bucket-sorting / bucket-header / trailing-blank implementation.
+ */
+function formatProviderUsageLines<T>(
+  providerLabel: string,
+  usageInfo: UsageMap,
+  parse: (
+    value: Record<string, unknown>,
+  ) => { success: true; data: T } | { success: false; error: unknown },
+  format: (data: T) => string[],
+): string[] {
+  if (usageInfo.size === 0) {
     return [];
   }
-  const codexLines: string[] = [];
-  const sortedBuckets = Array.from(codexUsageInfo.keys()).sort(
-    defaultFirstSort,
-  );
+  const appendBucket = (
+    bucket: string,
+    bucketInfo: Record<string, unknown>,
+  ) => {
+    const parsed = parse(bucketInfo);
+    if (!parsed.success) {
+      logger.warn(
+        `Invalid ${providerLabel} usage info for bucket ${bucket}:`,
+        parsed.error,
+      );
+      return;
+    }
+    const lines = format(parsed.data);
+    if (lines.length > 0) {
+      appendBucketLines(bucket, lines, usageInfo, providerLines);
+    }
+  };
+  const providerLines: string[] = [];
+  const sortedBuckets = Array.from(usageInfo.keys()).sort(defaultFirstSort);
   for (const bucket of sortedBuckets) {
-    const usageInfo = codexUsageInfo.get(bucket);
-    const bucketLines = formatCodexBucketLines(
-      bucket,
-      usageInfo,
-      codexUsageInfo,
-    );
-    if (bucketLines) {
-      codexLines.push(...bucketLines);
+    const bucketInfo = usageInfo.get(bucket);
+    if (bucketInfo !== undefined) {
+      appendBucket(bucket, bucketInfo);
     }
   }
-  if (codexLines[codexLines.length - 1] === '') {
-    codexLines.pop();
+  if (providerLines[providerLines.length - 1] === '') {
+    providerLines.pop();
   }
-  return codexLines;
+  return providerLines;
 }
 
 async function fetchOAuthQuotaLines(
   readAnthropic: OAuthControl['getAllAnthropicUsageInfo'],
   readCodex: OAuthControl['getAllCodexUsageInfo'],
+  readAntigravity: OAuthControl['getAllAntigravityUsageInfo'],
   requestFetch: NetworkFetch,
 ): Promise<string[]> {
   const output: string[] = [];
 
-  const [anthropicResult, codexResult] = await Promise.allSettled([
-    readAnthropic(requestFetch),
-    readCodex(requestFetch),
-  ]);
+  // Each reader is invoked inside its own async boundary so a reader that
+  // throws synchronously is captured as a rejected result instead of
+  // aborting the array literal before Promise.allSettled can isolate it.
+  const [anthropicResult, codexResult, antigravityResult] =
+    await Promise.allSettled([
+      (async () => readAnthropic(requestFetch))(),
+      (async () => readCodex(requestFetch))(),
+      (async () => readAntigravity(requestFetch))(),
+    ]);
 
   if (anthropicResult.status === 'rejected') {
     logger.warn(
@@ -251,6 +266,12 @@ async function fetchOAuthQuotaLines(
   if (codexResult.status === 'rejected') {
     logger.warn('Failed to fetch Codex usage info:', codexResult.reason);
   }
+  if (antigravityResult.status === 'rejected') {
+    logger.warn(
+      'Failed to fetch Antigravity usage info:',
+      antigravityResult.reason,
+    );
+  }
 
   const anthropicUsageInfo: UsageMap =
     anthropicResult.status === 'fulfilled'
@@ -260,6 +281,10 @@ async function fetchOAuthQuotaLines(
     codexResult.status === 'fulfilled'
       ? codexResult.value
       : new Map<string, Record<string, unknown>>();
+  const antigravityUsageInfo: UsageMap =
+    antigravityResult.status === 'fulfilled'
+      ? antigravityResult.value
+      : new Map<string, Record<string, unknown>>();
 
   const anthropicLines = formatAnthropicLines(anthropicUsageInfo);
   if (anthropicLines.length > 0) {
@@ -267,13 +292,32 @@ async function fetchOAuthQuotaLines(
     output.push(...anthropicLines);
   }
 
-  const codexLines = formatCodexLines(codexUsageInfo);
+  const codexLines = formatProviderUsageLines(
+    'Codex',
+    codexUsageInfo,
+    (value) => CodexUsageInfoSchema.safeParse(value),
+    formatCodexUsage,
+  );
   if (codexLines.length > 0) {
     if (output.length > 0) {
       output.push('');
     }
     output.push('## Codex Quota Information\n');
     output.push(...codexLines);
+  }
+
+  const antigravityLines = formatProviderUsageLines(
+    'Antigravity',
+    antigravityUsageInfo,
+    (value) => AntigravityQuotaSummarySchema.safeParse(value),
+    formatAntigravityUsage,
+  );
+  if (antigravityLines.length > 0) {
+    if (output.length > 0) {
+      output.push('');
+    }
+    output.push('## Google Antigravity Quota Information\n');
+    output.push(...antigravityLines);
   }
 
   return output;
@@ -291,6 +335,7 @@ export async function fetchAllQuotaInfo(
   isOAuthAvailable: OAuthControl['isAvailable'],
   readAnthropic: OAuthControl['getAllAnthropicUsageInfo'],
   readCodex: OAuthControl['getAllCodexUsageInfo'],
+  readAntigravity: OAuthControl['getAllAntigravityUsageInfo'],
 ): Promise<string[]> {
   const output: string[] = [];
 
@@ -299,6 +344,7 @@ export async function fetchAllQuotaInfo(
       const oauthLines = await fetchOAuthQuotaLines(
         readAnthropic,
         readCodex,
+        readAntigravity,
         requestFetch,
       );
       output.push(...oauthLines);

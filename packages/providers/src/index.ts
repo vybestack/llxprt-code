@@ -180,6 +180,15 @@ export {
 // --- Usage info ---
 export * from './anthropic/usageInfo.js';
 export { formatAllUsagePeriods } from './anthropic/usageInfo.js';
+export {
+  AntigravityQuotaBucketSchema,
+  AntigravityQuotaGroupSchema,
+  AntigravityQuotaSummarySchema,
+  type AntigravityQuotaSummary,
+  ANTIGRAVITY_USER_AGENT,
+  fetchAntigravityUsage,
+  formatAntigravityUsage,
+} from './antigravity/usageInfo.js';
 export * from './openai/codexUsageInfo.js';
 export {
   CodexUsageInfoSchema,

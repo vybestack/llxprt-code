@@ -20,6 +20,7 @@ import { type SlashCommand, CommandKind } from './types.js';
 import type { UseHistoryManagerReturn } from '../hooks/useHistoryManager.js';
 import type { OAuthControl } from '../contexts/OAuthControlContext.js';
 import { formatSessionSection } from './formatSessionSection.js';
+import { NO_QUOTA_SUPPORTED_PROVIDERS } from './statsQuota.js';
 import type { SessionRecordingMetadata } from '../types/SessionRecordingMetadata.js';
 
 const logger = new DebugLogger('llxprt:cli:stats');
@@ -78,7 +79,7 @@ async function quotaSubcommandAction(
       context.addItem(
         {
           type: MessageType.INFO,
-          text: 'No quota information available. Supported providers: Claude Code (OAuth), Codex (OAuth), Z.ai, Synthetic, Chutes, Kimi.',
+          text: NO_QUOTA_SUPPORTED_PROVIDERS,
         },
         Date.now(),
       );
@@ -275,7 +276,7 @@ export function createStatsCommand(
       {
         name: 'quota',
         description:
-          'Show quota/usage information for OAuth providers (Claude Code, Codex) and API-key providers (Z.ai, Synthetic, Chutes, Kimi).',
+          'Show quota/usage information for OAuth providers (Claude Code, Codex, Google Antigravity) and API-key providers (Z.ai, Synthetic, Chutes, Kimi).',
         kind: CommandKind.BUILT_IN,
         action: async () => quotaSubcommandAction(operations),
       },

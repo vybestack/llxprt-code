@@ -53,6 +53,7 @@ describe('quota read operation ownership', () => {
           () => false,
           async () => new Map(),
           async () => new Map(),
+          async () => new Map(),
         );
       expect((await read()).join('\n')).toContain('25/100 used');
       owner.setEphemeralSetting('base-url', undefined);
