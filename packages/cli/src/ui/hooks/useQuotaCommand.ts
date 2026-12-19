@@ -35,6 +35,7 @@ export function useQuotaCommand(): SlashCommand {
     available,
     useBound(oauth, oauth.getAllAnthropicUsageInfo),
     useBound(oauth, oauth.getAllCodexUsageInfo),
+    useBound(oauth, oauth.getAllAntigravityUsageInfo),
   );
   const readCredits = useBound(oauth, oauth.getAllCodexRateLimitResetCredits);
   const hasToken = useBound(oauth, oauth.hasCodexToken);

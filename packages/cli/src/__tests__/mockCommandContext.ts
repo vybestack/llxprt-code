@@ -107,6 +107,7 @@ function createUnavailableOAuthControl(): OAuthControl {
     clearBrowserProfileAssociation: unavailableOAuth,
     setBrowserProfileAssociation: unavailableOAuth,
     getAllAnthropicUsageInfo: unavailableOAuth,
+    getAllAntigravityUsageInfo: unavailableOAuth,
     getAllCodexUsageInfo: unavailableOAuth,
     getAllCodexRateLimitResetCredits: unavailableOAuth,
     hasCodexToken: unavailableOAuth,

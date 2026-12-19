@@ -154,6 +154,7 @@ export function registerQuotaCommand(
           owners.oauthControl.isAvailable.bind(owners.oauthControl),
           (request) => owners.oauthControl.getAllAnthropicUsageInfo(request),
           (request) => owners.oauthControl.getAllCodexUsageInfo(request),
+          (request) => owners.oauthControl.getAllAntigravityUsageInfo(request),
         ),
     ),
   );
