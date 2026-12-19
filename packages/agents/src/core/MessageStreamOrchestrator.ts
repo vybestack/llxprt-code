@@ -123,6 +123,12 @@ export interface IterationResult {
    * continuation of any kind (issue #4036).
    */
   refused?: boolean;
+  /**
+   * The detector's pending nudge text from a first tool-call-sequence
+   * detection (issue #4155), captured when the stream attempt completed
+   * without a hard stop. Delivered as the next end-of-context user message.
+   */
+  loopNudgeText?: string;
 }
 
 interface PostTurnResult {
@@ -622,7 +628,12 @@ export class MessageStreamOrchestrator {
     }
 
     return Object.assign(
-      { earlyReturn: false, deferredEvents, outcome: finishedOutcome },
+      {
+        earlyReturn: false,
+        deferredEvents,
+        outcome: finishedOutcome,
+        loopNudgeText: loopDetector.consumePendingNudge(),
+      },
       state,
     );
   }
@@ -650,6 +661,39 @@ export class MessageStreamOrchestrator {
   ): AsyncGenerator<ServerAgentStreamEvent, PostTurnResult> {
     if (iter.refused === true) {
       return yield* finishWithRefusal(this.deps, iter.deferredEvents, ctx);
+    }
+
+    // Loop-nudge delivery (issue #4155): the detector owes the prompt a
+    // nudge as the next end-of-context user message. This preempts every
+    // other continuation path — the whole point is that the model changes
+    // approach now, and the retry loop bounds the delivery like the other
+    // recoveries.
+    if (iter.loopNudgeText !== undefined) {
+      const newRetry = retryCount + 1;
+      if (newRetry >= MAX_RETRIES) {
+        this.deps.logger.debug(
+          () =>
+            `[stream:loop-nudge] max retries reached; ending turn without nudge`,
+        );
+        for (const d of iter.deferredEvents) yield d;
+        return { done: true, retryCount: newRetry, newBaseRequest: undefined };
+      }
+      this.deps.logger.debug(
+        () =>
+          `[stream:loop-nudge] delivering sequence-loop nudge; retry=${newRetry}/${MAX_RETRIES}`,
+      );
+      for (const d of iter.deferredEvents) {
+        if (
+          d.type === AgentEventType.Content ||
+          d.type === AgentEventType.Citation
+        )
+          yield d;
+      }
+      return {
+        done: false,
+        retryCount: newRetry,
+        newBaseRequest: [{ type: 'text', text: iter.loopNudgeText }],
+      };
     }
 
     if (iter.hadToolCallsThisTurn) {

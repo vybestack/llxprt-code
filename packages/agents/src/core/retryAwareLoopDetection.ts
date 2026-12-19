@@ -16,6 +16,11 @@ export interface LoopCheckedEvent {
  * Defers a loop verdict until the next stream event establishes whether the
  * triggering output belongs to an abandoned attempt. A Retry discards the
  * pending verdict; any other event confirms it.
+ *
+ * A nudge verdict (stopRun=false, issue #4155) does not abort the stream:
+ * the triggering event is forwarded normally and the detector holds the
+ * nudge text for `consumePendingNudge()`, which the attempt rollback also
+ * restores.
  */
 export async function* applyRetryAwareLoopDetection(
   events: AsyncIterable<ServerAgentStreamEvent>,
@@ -36,10 +41,13 @@ export async function* applyRetryAwareLoopDetection(
 
     if (event.type === AgentEventType.Retry) {
       yield { event, loopDetected: false };
-    } else if (loopDetector.addAndCheck(event)) {
-      pendingLoopEvent = event;
     } else {
-      yield { event, loopDetected: false };
+      const verdict = loopDetector.check(event);
+      if (verdict.loopDetected && verdict.stopRun) {
+        pendingLoopEvent = event;
+      } else {
+        yield { event, loopDetected: false };
+      }
     }
   }
 

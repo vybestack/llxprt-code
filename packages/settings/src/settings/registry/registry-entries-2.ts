@@ -119,6 +119,62 @@ export const REGISTRY_ENTRIES_PART_2: readonly SettingSpec[] = deepFreezeTable<
     },
   },
   {
+    key: 'toolCallCycleWindow',
+    category: 'cli-behavior',
+    owner: 'agent-policy',
+    propagation: 'next-turn',
+    description:
+      'Number of recent tool calls tracked for repeating-sequence loop detection (default: 20)',
+    type: 'number',
+    persistToProfile: true,
+    default: 20,
+    validate: (value: unknown): ValidationResult => {
+      if (typeof value === 'number' && Number.isInteger(value) && value > 0) {
+        return { success: true, value };
+      }
+      return {
+        success: false,
+        message: 'toolCallCycleWindow must be a positive integer',
+      };
+    },
+  },
+  {
+    key: 'toolCallCycleMaxPeriod',
+    category: 'cli-behavior',
+    owner: 'agent-policy',
+    propagation: 'next-turn',
+    description:
+      'Longest repeating tool-call sequence period detected (default: 10, -1 = disabled)',
+    type: 'number',
+    persistToProfile: true,
+    default: 10,
+    validate: (value: unknown): ValidationResult => {
+      if (
+        typeof value === 'number' &&
+        Number.isInteger(value) &&
+        (value === -1 || value > 0)
+      ) {
+        return { success: true, value };
+      }
+      return {
+        success: false,
+        message:
+          'toolCallCycleMaxPeriod must be a positive integer or -1 for unlimited',
+      };
+    },
+  },
+  {
+    key: 'toolCallCycleNudge',
+    category: 'cli-behavior',
+    owner: 'agent-policy',
+    propagation: 'next-turn',
+    description:
+      'Send a nudge message instead of stopping on the first repeating tool-call sequence detection (default: true)',
+    type: 'boolean',
+    persistToProfile: true,
+    default: true,
+  },
+  {
     key: 'contentLoopThreshold',
     category: 'cli-behavior',
     owner: 'agent-policy',
