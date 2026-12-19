@@ -27,11 +27,16 @@ const DEFAULT_TOOL_CALL_CYCLE_MAX_PERIOD = 10;
 /** Minimum calls in the repeated window (2p) for a period to be significant. */
 const MIN_SEQUENCE_WINDOW = 6;
 
-/** A tracked tool call: hash key plus the display fields for the nudge text. */
+/**
+ * A tracked tool call: hash key plus the pre-rendered display fields for
+ * the nudge text. Only the capped summary strings are retained, never the
+ * raw args, so the window's memory is O(window x small) even for
+ * content-bearing tools (replace/write_file carry whole file bodies).
+ */
 interface TrackedToolCall {
   readonly key: string;
   readonly name: string;
-  readonly args: Record<string, unknown>;
+  readonly summary: string;
 }
 
 /**
@@ -64,10 +69,37 @@ function copyContentStats(
 }
 
 /** Clones the cycle-window list so snapshots and restores do not alias. */
-function copyCycleCalls(
-  source: ReadonlyArray<TrackedToolCall>,
-): TrackedToolCall[] {
+function copyCycleCalls(source: readonly TrackedToolCall[]): TrackedToolCall[] {
   return source.map((call) => ({ ...call }));
+}
+
+/** True when the last `period` calls all carry one key (period 1 in disguise). */
+function isSingleKeyLap(
+  calls: readonly TrackedToolCall[],
+  period: number,
+): boolean {
+  const lapTail = calls.slice(calls.length - period);
+  return lapTail.every((call) => call.key === lapTail[0].key);
+}
+
+/**
+ * Length of the trailing run of positions where `calls[i].key` equals
+ * `calls[i - period].key`. Bounded by the two-lap window `calls.length -
+ * period`, so the run stops before the window's first position.
+ */
+function trailingRunLength(
+  calls: readonly TrackedToolCall[],
+  period: number,
+): number {
+  let run = 0;
+  while (
+    run < calls.length - period &&
+    calls[calls.length - 1 - run].key ===
+      calls[calls.length - 1 - run - period].key
+  ) {
+    run++;
+  }
+  return run;
 }
 
 const NUDGE_ARGUMENT_MAX_LENGTH = 80;
@@ -87,11 +119,17 @@ function renderNudgeArgumentValue(value: unknown): string {
   return truncateForNudge(rendered, NUDGE_ARGUMENT_MAX_LENGTH);
 }
 
-/** Renders the argument map of one call as `key=value` pairs. */
+/**
+ * Renders the argument map of one call as `key=value` pairs. The result is
+ * capped, so storing it per tracked call bounds the window's memory.
+ */
 function renderArgsSummary(args: Record<string, unknown>): string {
-  return Object.entries(args)
-    .map(([key, value]) => `${key}=${renderNudgeArgumentValue(value)}`)
-    .join(', ');
+  return truncateForNudge(
+    Object.entries(args)
+      .map(([key, value]) => `${key}=${renderNudgeArgumentValue(value)}`)
+      .join(', '),
+    NUDGE_SUMMARY_MAX_LENGTH,
+  );
 }
 
 function truncateForNudge(text: string, maxLength: number): string {
@@ -298,7 +336,8 @@ export class LoopDetectionService {
         );
       return `{${entries.join(',')}}`;
     }
-    return JSON.stringify(value) ?? 'null';
+    // Non-object leaves are primitives JSON always serializes to a string.
+    return JSON.stringify(value);
   }
 
   private getToolCallKey(toolCall: { name: string; args: object }): string {
@@ -461,31 +500,31 @@ export class LoopDetectionService {
     const window = Number.isFinite(configuredWindow)
       ? Math.max(1, Math.trunc(configuredWindow))
       : DEFAULT_TOOL_CALL_CYCLE_WINDOW;
-    this.cycleCalls.push({ key, name: toolCall.name, args: toolCall.args });
+    this.cycleCalls.push({
+      key,
+      name: toolCall.name,
+      summary: renderArgsSummary(toolCall.args),
+    });
     if (this.cycleCalls.length > window) {
       this.cycleCalls = this.cycleCalls.slice(-window);
     }
     const calls = this.cycleCalls;
-    for (let p = 2; p <= maxPeriod; p++) {
-      // Longer periods need longer windows; once the window cannot hold
-      // 2p calls, no larger period can either.
-      if (calls.length < 2 * p) break;
-      if (2 * p < MIN_SEQUENCE_WINDOW) continue;
+    // Eligible periods are [2, maxPeriod] with a two-lap window of at least
+    // 2p calls and at least MIN_SEQUENCE_WINDOW calls. Both bounds are
+    // monotone in p, so they collapse into one starting point.
+    const firstPeriod = Math.max(
+      2,
+      Math.ceil(MIN_SEQUENCE_WINDOW / 2),
+      Math.ceil(calls.length / 2),
+    );
+    for (let p = firstPeriod; p <= maxPeriod; p++) {
       // A trailing lap of one repeated key is period 1 in disguise; the
       // consecutive-identical detector owns that case.
-      const lapTail = calls.slice(calls.length - p);
-      if (lapTail.every((call) => call.key === lapTail[0].key)) continue;
-      let run = 0;
-      for (let i = calls.length - 1; i >= 0; i--) {
-        const earlier = i - p;
-        if (earlier < 0) break;
-        if (calls[i].key !== calls[earlier].key) break;
-        run++;
-      }
+      if (isSingleKeyLap(calls, p)) continue;
       // `run` counts trailing positions where call[i] == call[i-p]; once
       // run >= p the last p calls exactly repeat the p before them, i.e. two
       // full laps of the period.
-      if (run >= p) {
+      if (trailingRunLength(calls, p) >= p) {
         return this.handleSequenceDetection(p, calls.slice(-2 * p));
       }
     }
@@ -494,7 +533,7 @@ export class LoopDetectionService {
 
   private handleSequenceDetection(
     period: number,
-    repeatedLap: ReadonlyArray<TrackedToolCall>,
+    repeatedLap: readonly TrackedToolCall[],
   ): LoopDetectionVerdict {
     this.sequenceDetections++;
     // Every sequence detection is observable, whether it nudges or stops.
@@ -526,11 +565,11 @@ export class LoopDetectionService {
 
   private buildSequenceNudge(
     period: number,
-    repeatedLap: ReadonlyArray<TrackedToolCall>,
+    repeatedLap: readonly TrackedToolCall[],
   ): string {
     const lap = repeatedLap.slice(repeatedLap.length - period);
     const summary = lap
-      .map((call) => `${call.name} (${renderArgsSummary(call.args)})`)
+      .map((call) => `${call.name} (${call.summary})`)
       .join(', ');
     return `Loop detected: the model is repeating itself. The same ${period}-call sequence has now run twice. Repeated: ${truncateForNudge(summary, NUDGE_SUMMARY_MAX_LENGTH)}. If this continues the job will fail. Change your approach now.`;
   }
