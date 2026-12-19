@@ -24,6 +24,8 @@ const DEFAULT_TOOL_CALL_LOOP_THRESHOLD = 50;
 const DEFAULT_CONTENT_LOOP_THRESHOLD = 50;
 const DEFAULT_TOOL_CALL_CYCLE_WINDOW = 20;
 const DEFAULT_TOOL_CALL_CYCLE_MAX_PERIOD = 10;
+/** Minimum calls in the repeated window (2p) for a period to be significant. */
+const MIN_SEQUENCE_WINDOW = 6;
 
 /** A tracked tool call: hash key plus the display fields for the nudge text. */
 interface TrackedToolCall {
@@ -434,6 +436,12 @@ export class LoopDetectionService {
    * `toolCallCycleMaxPeriod`, measures the trailing run in which every call
    * equals the call p positions earlier. A period p >= 2 run of length >= 2p
    * (two full laps) is a repeating tool-call sequence.
+   *
+   * A period only counts when its two-lap window reaches
+   * {@link MIN_SEQUENCE_WINDOW} calls: a period-2 pattern trips after just
+   * four calls, which is normal verify/fix alternation, not a loop. A
+   * pure A,B,A,B key stream stays excluded by the single-distinct-key lap
+   * rule below; periods 3 and up (window >= 6) trip as before.
    */
   private checkSequenceLoop(
     key: string,
@@ -445,15 +453,22 @@ export class LoopDetectionService {
     if (maxPeriod === -1) {
       return NO_DETECTION;
     }
-    const window =
-      this.readPolicy().toolCallCycleWindow ?? DEFAULT_TOOL_CALL_CYCLE_WINDOW;
+    // Clamped because slice(-0) returns the whole array; the registry
+    // validate is not enforced on writeUserParameter.
+    const window = Math.max(
+      1,
+      this.readPolicy().toolCallCycleWindow ?? DEFAULT_TOOL_CALL_CYCLE_WINDOW,
+    );
     this.cycleCalls.push({ key, name: toolCall.name, args: toolCall.args });
     if (this.cycleCalls.length > window) {
       this.cycleCalls = this.cycleCalls.slice(-window);
     }
     const calls = this.cycleCalls;
     for (let p = 2; p <= maxPeriod; p++) {
-      if (calls.length < 2 * p) continue;
+      // Longer periods need longer windows; once the window cannot hold
+      // 2p calls, no larger period can either.
+      if (calls.length < 2 * p) break;
+      if (2 * p < MIN_SEQUENCE_WINDOW) continue;
       // A trailing lap of one repeated key is period 1 in disguise; the
       // consecutive-identical detector owns that case.
       const lapTail = calls.slice(calls.length - p);

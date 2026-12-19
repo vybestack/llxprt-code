@@ -36,6 +36,10 @@ import {
   type LoopDetectionPolicy,
 } from '@vybestack/llxprt-code-core/services/loopDetectionService.js';
 import { createSessionPolicyFixture } from './__tests__/session-policy-fixture.js';
+import {
+  createLoopDetectorStub,
+  stubConsumePendingNudge,
+} from './__tests__/loop-detector-stub.js';
 import { TodoContinuationService } from './TodoContinuationService.js';
 import { TodoReminderService } from '@vybestack/llxprt-code-core/services/todo-reminder-service.js';
 import { mkdtempSync } from 'node:fs';
@@ -196,7 +200,13 @@ function buildHarness(options: HarnessOptions): Harness {
   let turnIndex = 0;
   mockTurnRun.mockReset();
   mockTurnRun.mockImplementation(() => {
-    const events = options.streams.at(turnIndex++);
+    // Indexing instead of .at(): the package tsconfig pins ES2021 lib,
+    // which does not declare Array.prototype.at.
+    const events =
+      turnIndex < options.streams.length
+        ? options.streams[turnIndex]
+        : undefined;
+    turnIndex++;
     if (events === undefined) throw new Error('Unexpected loop-nudge turn');
     return streamFrom(events);
   });
@@ -419,22 +429,40 @@ describe('MessageStreamOrchestrator — repeating tool-call sequence nudge (issu
     expect(loopDetected).toHaveLength(1);
   });
 
-  it('ends the turn without unbounded retries when the nudge keeps being owed', async () => {
+  it('keeps the pending nudge on a cancelled attempt with nothing committable', async () => {
+    const detectorStub = createLoopDetectorStub();
+    const consumePendingNudge = stubConsumePendingNudge(detectorStub);
+    consumePendingNudge.mockReturnValue(
+      'Loop detected: the sequence keeps repeating.',
+    );
     const { orchestrator } = buildHarness({
-      loopDetector: {
-        reset: vi.fn(),
-        turnStarted: vi.fn().mockResolvedValue(false),
-        check: vi.fn().mockReturnValue({
-          loopDetected: false,
-          stopRun: false,
-          nudgeText: undefined,
-        }),
-        consumePendingNudge: vi
-          .fn()
-          .mockReturnValue('Loop detected: the sequence keeps repeating.'),
-        checkpoint: vi.fn().mockReturnValue({}),
-        restore: vi.fn(),
-      } as unknown as LoopDetectionService,
+      loopDetector: detectorStub,
+      streams: [
+        // A cancelled attempt: UserCancelled and nothing committable.
+        [{ type: AgentEventType.UserCancelled }],
+        // The retry loop keeps re-running (the nudge stays owed), each
+        // attempt cancelled the same way.
+        [{ type: AgentEventType.UserCancelled }],
+        [{ type: AgentEventType.UserCancelled }],
+        [{ type: AgentEventType.UserCancelled }],
+      ],
+    });
+
+    await drain(orchestrator, 'prompt-1');
+
+    // The cancelled attempt produced no committable output, so the pending
+    // nudge must never be consumed: a later attempt (or prompt) that does
+    // complete can still deliver it.
+    expect(consumePendingNudge).not.toHaveBeenCalled();
+  });
+
+  it('ends the turn without unbounded retries when the nudge keeps being owed', async () => {
+    const detectorStub = createLoopDetectorStub();
+    stubConsumePendingNudge(detectorStub).mockReturnValue(
+      'Loop detected: the sequence keeps repeating.',
+    );
+    const { orchestrator } = buildHarness({
+      loopDetector: detectorStub,
       streams: [
         [finishedEvent(VISIBLE())],
         [finishedEvent(VISIBLE())],
@@ -456,20 +484,22 @@ describe('MessageStreamOrchestrator — repeating tool-call sequence nudge (issu
     const { orchestrator, lastPromptId } = buildHarness({
       loopDetector: detector,
       streams: [
-        // Prompt 1 ends with lap 1 plus the first lap-2 call: the window is
-        // one short of a detection, so nothing is delivered.
+        // Prompt 1 ends with lap 1 plus the first lap-2 call: the carried
+        // tail is [A,B,C,D,A], one call short of the 10-call window that
+        // would trip, so nothing is delivered.
         [
           ...lapStream('a'),
           toolCall('b-0', 'read_file', { file_path: '/a' }),
           finishedEvent(VISIBLE()),
         ],
-        // Prompt 2: without the _preflight reset the carried tail
-        // (A,B,C,D,A) plus these two fresh laps would trip the first
-        // detection: at c-2 the window is [B,C,D,A,B,C] with a trailing
-        // run of 2 >= p, firing a nudge follow-up. With the reset the
-        // window starts empty and two fresh laps stay under the 2p
-        // threshold, so the turn ends cleanly.
-        [...lapStream('c'), ...lapStream('d'), finishedEvent(VISIBLE())],
+        // Prompt 2 scripts one lap of calls identical to prompt 1's lap.
+        // Without the _preflight reset, the carried tail makes the window
+        // [A,B,C,D,A,A,B,C,D,A] on the 5th fresh call: the trailing run at
+        // p=5 is 5 >= p, so detection 1 fires mid-turn and the turn would
+        // finish through the tool-call path with a nudge pending. With the
+        // reset the window starts empty, one lap is never two laps, and
+        // the turn ends cleanly.
+        [...lapStream('c'), finishedEvent(VISIBLE())],
       ],
     });
 
