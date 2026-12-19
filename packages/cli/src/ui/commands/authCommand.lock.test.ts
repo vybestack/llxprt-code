@@ -66,6 +66,7 @@ function createMockOAuthManager(): OAuthManager & {
     listBrowserProfileAssociations: vi.fn(),
     getAnthropicUsageInfo: vi.fn(),
     getAllAnthropicUsageInfo: vi.fn(),
+    getAllAntigravityUsageInfo: vi.fn(),
     getAllCodexUsageInfo: vi.fn(),
     getAllCodexRateLimitResetCredits: vi.fn(),
   } as unknown as OAuthManager & {

@@ -124,6 +124,7 @@ export function createQuotaRegistration(
   available: Parameters<typeof fetchAllQuotaInfo>[4],
   anthropic: Parameters<typeof fetchAllQuotaInfo>[5],
   codex: Parameters<typeof fetchAllQuotaInfo>[6],
+  antigravity: Parameters<typeof fetchAllQuotaInfo>[7],
   credits: Parameters<
     typeof bindQuotaCommandOperations
   >[0]['getAllCodexRateLimitResetCredits'],
@@ -155,6 +156,7 @@ export function createQuotaRegistration(
           available,
           anthropic,
           codex,
+          antigravity,
         ),
     ),
   );

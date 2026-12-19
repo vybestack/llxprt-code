@@ -22,6 +22,7 @@ export function registerStatsCommand(owner: CommandOwnerFixture): SlashCommand {
           owner.oauthControl.isAvailable.bind(owner.oauthControl),
           (request) => owner.oauthControl.getAllAnthropicUsageInfo(request),
           (request) => owner.oauthControl.getAllCodexUsageInfo(request),
+          (request) => owner.oauthControl.getAllAntigravityUsageInfo(request),
         ),
       () => owner.oauthControl.isAvailable(),
       (logger) => owner.oauthControl.discoverBuckets(logger),

@@ -71,6 +71,7 @@ import { AuthStatusService } from './auth-status-service.js';
 import {
   getAnthropicUsageInfo,
   getAllAnthropicUsageInfo,
+  getAllAntigravityUsageInfo,
   getAllCodexUsageInfo,
   getAllCodexRateLimitResetCredits,
   getHigherPriorityAuth,
@@ -962,6 +963,16 @@ export class OAuthManager implements BucketFailoverOAuthManagerLike {
     requestFetch: NetworkFetch,
   ): Promise<Map<string, Record<string, unknown>>> {
     return getAllAnthropicUsageInfo(requestFetch, this.tokenStore);
+  }
+
+  /**
+   * Get Antigravity usage information for all authenticated buckets.
+   * Returns a map of bucket name to usage info for all buckets that have valid OAuth tokens.
+   */
+  async getAllAntigravityUsageInfo(
+    requestFetch: NetworkFetch,
+  ): Promise<Map<string, Record<string, unknown>>> {
+    return getAllAntigravityUsageInfo(requestFetch, this.tokenStore);
   }
 
   /**

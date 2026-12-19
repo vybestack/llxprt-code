@@ -114,6 +114,7 @@ function decoyInvocation(
     oauthControl: {
       ...unavailableQuotaOAuthControl(),
       getAllAnthropicUsageInfo: unavailable,
+      getAllAntigravityUsageInfo: unavailable,
       getAllCodexUsageInfo: unavailable,
     },
     runtimeApi: {
