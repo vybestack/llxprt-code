@@ -19,6 +19,12 @@ import {
   type NormalizedGenerateChatOptions,
 } from '@vybestack/llxprt-code-providers/BaseProvider.js';
 import type { IModel } from '@vybestack/llxprt-code-providers/IModel.js';
+import {
+  captureRequestMediaInput,
+  finishMediaRequest,
+  type MediaRequestOutcome,
+  resolveRequestMedia,
+} from '@vybestack/llxprt-code-providers/utils/request-media-resolution.js';
 import { requireAssembledSystemInstruction } from '@vybestack/llxprt-code-providers/utils/systemPromptPlacement.js';
 import { generatePlan } from './interactions.js';
 import {
@@ -167,6 +173,27 @@ export class GooglePlanProvider extends BaseProvider {
         ? (await attempt.readToken(metadata))?.access_token
         : await manager.getToken(PLAN, metadata);
     if (!access) throw new Error('Run /auth google-ai-plan login');
-    yield* generatePlan(options, access);
+    const mediaRequest = await resolveRequestMedia(
+      captureRequestMediaInput(
+        options.metadata?.['logicalRequestId'],
+        options.invocation.runtimeId,
+        this.requestMediaBudgetBytes,
+        this.requestMediaResolver,
+      ),
+      options.contents,
+      options.invocation.signal,
+    );
+    const effectiveOptions = {
+      ...options,
+      contents: mediaRequest.withContents((contents) => contents),
+    };
+    let outcome: MediaRequestOutcome = { status: 'succeeded' };
+    try {
+      yield* generatePlan(effectiveOptions, access);
+    } catch (error) {
+      outcome = { status: 'failed', error };
+    } finally {
+      await finishMediaRequest(mediaRequest, outcome);
+    }
   }
 }

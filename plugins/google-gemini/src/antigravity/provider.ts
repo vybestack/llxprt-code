@@ -19,6 +19,12 @@ import {
   type NormalizedGenerateChatOptions,
 } from '@vybestack/llxprt-code-providers/BaseProvider.js';
 import type { IModel } from '@vybestack/llxprt-code-providers/IModel.js';
+import {
+  captureRequestMediaInput,
+  finishMediaRequest,
+  type MediaRequestOutcome,
+  resolveRequestMedia,
+} from '@vybestack/llxprt-code-providers/utils/request-media-resolution.js';
 import { requireAssembledSystemInstruction } from '@vybestack/llxprt-code-providers/utils/systemPromptPlacement.js';
 import { generateAntigravity } from './inference.js';
 import {
@@ -184,6 +190,31 @@ export class AntigravityProvider extends BaseProvider {
         ? (await attempt.readToken(metadata))?.access_token
         : await manager.getToken(ANTIGRAVITY, metadata);
     if (!access) throw new Error('Run /auth google-antigravity login');
-    yield* generateAntigravity(options, access, options.resolved.model);
+    const mediaRequest = await resolveRequestMedia(
+      captureRequestMediaInput(
+        options.metadata?.['logicalRequestId'],
+        options.invocation.runtimeId,
+        this.requestMediaBudgetBytes,
+        this.requestMediaResolver,
+      ),
+      options.contents,
+      options.invocation.signal,
+    );
+    const effectiveOptions = {
+      ...options,
+      contents: mediaRequest.withContents((contents) => contents),
+    };
+    let outcome: MediaRequestOutcome = { status: 'succeeded' };
+    try {
+      yield* generateAntigravity(
+        effectiveOptions,
+        access,
+        options.resolved.model,
+      );
+    } catch (error) {
+      outcome = { status: 'failed', error };
+    } finally {
+      await finishMediaRequest(mediaRequest, outcome);
+    }
   }
 }
