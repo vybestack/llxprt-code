@@ -129,12 +129,17 @@ export const REGISTRY_ENTRIES_PART_2: readonly SettingSpec[] = deepFreezeTable<
     persistToProfile: true,
     default: 20,
     validate: (value: unknown): ValidationResult => {
-      if (typeof value === 'number' && Number.isInteger(value) && value > 0) {
+      if (
+        typeof value === 'number' &&
+        Number.isInteger(value) &&
+        value > 0 &&
+        value <= 1000
+      ) {
         return { success: true, value };
       }
       return {
         success: false,
-        message: 'toolCallCycleWindow must be a positive integer',
+        message: 'toolCallCycleWindow must be an integer between 1 and 1000',
       };
     },
   },
@@ -152,14 +157,14 @@ export const REGISTRY_ENTRIES_PART_2: readonly SettingSpec[] = deepFreezeTable<
       if (
         typeof value === 'number' &&
         Number.isInteger(value) &&
-        (value === -1 || value > 0)
+        (value === -1 || (value > 0 && value <= 1000))
       ) {
         return { success: true, value };
       }
       return {
         success: false,
         message:
-          'toolCallCycleMaxPeriod must be a positive integer or -1 to disable sequence detection',
+          'toolCallCycleMaxPeriod must be an integer between 1 and 1000, or -1 to disable sequence detection',
       };
     },
   },

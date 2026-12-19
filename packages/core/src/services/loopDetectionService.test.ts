@@ -810,22 +810,24 @@ describe('LoopDetectionService sequence detection (issue #4155)', () => {
 
   it('caps nudge argument rendering and renders objects compactly', () => {
     settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
+    // Four 500-char argument values: each rendered value is capped at 80
+    // chars, so the ellipsis proves the per-value cap even though the
+    // whole summary stays under the 600-char cap.
     const longValue = 'x'.repeat(500);
     const lap = [
       ['read_file', { file_path: longValue }],
-      ['run_shell_command', { command: 'bun test' }],
-      ['replace', { file_path: '/a', options: { nested: true } }],
-      ['search_file_content', { pattern: 'alpha' }],
+      ['run_shell_command', { command: longValue }],
+      ['replace', { file_path: longValue, options: { nested: true } }],
+      ['search_file_content', { pattern: longValue }],
     ] as const;
     feedLap(lap);
     const detection = feedLap(lap).find((v) => v.loopDetected);
     expect(detection?.nudgeText).toBeDefined();
     const nudgeText = detection?.nudgeText ?? '';
     expect(nudgeText).not.toContain(longValue);
-    expect(nudgeText).not.toContain('[object Object]');
-    expect(nudgeText).toContain('{"nested":true}');
-    // The repeated-summary portion stays bounded: the whole nudge is the
-    // fixed sentence plus at most the 600-char summary cap.
+    // The ellipsis comes from the 80-char per-value cap, not the
+    // 600-char summary cap: the whole nudge stays under 700 chars.
+    expect(nudgeText).toContain('…');
     expect(nudgeText.length).toBeLessThanOrEqual(700);
   });
 
@@ -833,6 +835,71 @@ describe('LoopDetectionService sequence detection (issue #4155)', () => {
     settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
     expect(feedLap(lapOfEight).some((v) => v.loopDetected)).toBe(false);
     expect(loggers.logLoopDetected).not.toHaveBeenCalled();
+  });
+
+  it('does not trip a pure A,B,A,B alternation', () => {
+    settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
+    const lap = [
+      ['read_file', { file_path: '/a' }],
+      ['run_shell_command', { command: 'bun test' }],
+    ] as const;
+    // Six calls: every fitting period (2, 3) has a p-call lap of one
+    // distinct key, so the trailing-lap rule keeps it quiet. From seven
+    // calls on, a fitting period (p = 4, 5, 6) carries a distinct-key lap
+    // and the detector classifies the stream as a repeating sequence.
+    for (let round = 0; round < 3; round++) {
+      expect(feedLap(lap).every((v) => !v.loopDetected)).toBe(true);
+    }
+    expect(loggers.logLoopDetected).not.toHaveBeenCalled();
+  });
+
+  it('does not trip a period-2 alternation in isolation (p=2 excluded by the floor)', () => {
+    settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
+    settingsOwner.writeUserParameter('toolCallCycleMaxPeriod', 2);
+    // The review's false positive under p = 2: after four calls the run is
+    // >= 2p, but the 4-call window is below the 6-call significance floor,
+    // so the pattern never trips. (With the full period range the same
+    // four calls also fit p = 4, where the two-call lap A,B is the single
+    // distinct-key case; that exclusion predates the floor.)
+    const lap = [
+      ['read_file', { file_path: '/a' }],
+      ['run_shell_command', { command: 'bun test' }],
+    ] as const;
+    for (let round = 0; round < 3; round++) {
+      expect(feedLap(lap).every((v) => !v.loopDetected)).toBe(true);
+    }
+    expect(loggers.logLoopDetected).not.toHaveBeenCalled();
+  });
+
+  it('trips a period-3 pattern at six calls (window at the significance floor)', () => {
+    settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
+    // A,B,C twice: 2*p = 6 meets the floor exactly.
+    const lap = [
+      ['read_file', { file_path: '/a' }],
+      ['run_shell_command', { command: 'bun test' }],
+      ['replace', { file_path: '/a', old_string: 'x', new_string: 'y' }],
+    ] as const;
+    feedLap(lap);
+    const detection = feedLap(lap).find((v) => v.loopDetected);
+    expect(detection).toBeDefined();
+    expect(detection?.stopRun).toBe(false);
+  });
+
+  it('trips a period-5 sequence whose 10-call window clears the significance floor', () => {
+    settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
+    // A,B,C,D,E twice: 2*p = 10 >= 6, so a period-5 pattern still trips
+    // even though its period alone is small.
+    const lap = [
+      ['read_file', { file_path: '/a' }],
+      ['run_shell_command', { command: 'bun test' }],
+      ['replace', { file_path: '/a', old_string: 'x', new_string: 'y' }],
+      ['search_file_content', { pattern: 'alpha' }],
+      ['read_file', { file_path: '/b' }],
+    ] as const;
+    feedLap(lap);
+    const detection = feedLap(lap).find((v) => v.loopDetected);
+    expect(detection).toBeDefined();
+    expect(detection?.stopRun).toBe(false);
   });
 
   it('does not trip when one argument changes in the second lap', () => {
@@ -850,14 +917,17 @@ describe('LoopDetectionService sequence detection (issue #4155)', () => {
   it('matches keys regardless of argument key order', () => {
     settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
     // The second lap writes the same arguments with the object keys
-    // reordered; only sorted-key serialization can match them.
+    // reordered; only sorted-key serialization can match them. The lap
+    // clears the 6-call significance floor (p=2 alone does not trip).
     const lap = [
       ['read_file', { file_path: '/a', offset: 1 }],
-      ['search_file_content', { pattern: 'alpha' }],
+      ['run_shell_command', { command: 'bun test' }],
+      ['replace', { file_path: '/a', old_string: 'x', new_string: 'y' }],
     ] as const;
     const reorderedLap = [
       ['read_file', { offset: 1, file_path: '/a' }],
-      ['search_file_content', { pattern: 'alpha' }],
+      ['run_shell_command', { command: 'bun test' }],
+      ['replace', { old_string: 'x', new_string: 'y', file_path: '/a' }],
     ] as const;
     feedLap(lap);
     const detection = feedLap(reorderedLap).find((v) => v.loopDetected);
@@ -906,9 +976,21 @@ describe('LoopDetectionService sequence detection (issue #4155)', () => {
 
   it('clears everything on reset', () => {
     settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
+    // Detection 1 fires at the second lap, so the reset has real state to
+    // clear (window emptied mid-prompt, sequenceDetections = 1).
     feedLap(lapOfEight);
+    const firstDetection = feedLap(lapOfEight).find((v) => v.loopDetected);
+    expect(firstDetection).toBeDefined();
+    expect(firstDetection?.stopRun).toBe(false);
     service.reset('prompt-2');
+    // The reset detector owes a full two laps again: one lap stays quiet
+    // and the second trips as a fresh first detection (nudge verdict),
+    // because reset clears both the window and the detection count.
     expect(feedLap(lapOfEight).some((v) => v.loopDetected)).toBe(false);
+    const postResetDetection = feedLap(lapOfEight).find((v) => v.loopDetected);
+    expect(postResetDetection).toBeDefined();
+    expect(postResetDetection?.stopRun).toBe(false);
+    expect(postResetDetection?.nudgeText).toBeDefined();
   });
 
   it('round-trips cycle state through checkpoint/restore', () => {

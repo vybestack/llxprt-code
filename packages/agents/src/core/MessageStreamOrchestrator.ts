@@ -175,6 +175,7 @@ function createAttemptRollbackContext(
     hadContent: false,
     hadToolCallsThisTurn: hadToolCallsPrior,
     refused: false,
+    userCancelled: false,
   };
   const deferredEvents: ServerAgentStreamEvent[] = [];
   return {
@@ -218,6 +219,7 @@ function discardAbandonedAttempt(rollback: AttemptRollbackContext): void {
   rollback.state.hadContent = false;
   rollback.state.hadToolCallsThisTurn = rollback.hadToolCallsPrior;
   rollback.state.refused = false;
+  rollback.state.userCancelled = false;
   rollback.deferredEvents.length = 0;
   rollback.loopDetector.restore(rollback.checkpoint.loopDetection);
   rollback.todoContinuationService.restore(
@@ -637,10 +639,12 @@ export class MessageStreamOrchestrator {
         // tool-call continuation path cannot deliver a user message on top
         // of the committed tool_call blocks (issue #4155 review finding).
         // The next attempt of this prompt picks it up at its own attempt
-        // end, when that turn ends without tool calls.
-        loopNudgeText: state.hadToolCallsThisTurn
-          ? undefined
-          : loopDetector.consumePendingNudge(),
+        // end, when that turn ends without tool calls. A cancelled attempt
+        // has nothing committable either, so its nudge stays pending too.
+        loopNudgeText:
+          state.hadToolCallsThisTurn || state.userCancelled
+            ? undefined
+            : loopDetector.consumePendingNudge(),
       },
       state,
     );

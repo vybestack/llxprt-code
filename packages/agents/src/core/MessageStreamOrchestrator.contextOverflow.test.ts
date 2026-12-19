@@ -12,7 +12,7 @@ import { tokenLimit } from '@vybestack/llxprt-code-core/core/tokenLimits.js';
 import type { Todo } from '@vybestack/llxprt-code-tools';
 import type { ChatSession } from './chatSession.js';
 import type { ComplexityAnalyzer } from '@vybestack/llxprt-code-core/services/complexity-analyzer.js';
-import type { LoopDetectionService } from '@vybestack/llxprt-code-core/services/loopDetectionService.js';
+import { createLoopDetectorStub } from './__tests__/loop-detector-stub.js';
 import type { ServerAgentStreamEvent } from './turn.js';
 import { AgentEventType } from './turn.js';
 import {
@@ -195,18 +195,7 @@ function buildOrchestrator(options: BuildOptions): {
       error: vi.fn(),
       info: vi.fn(),
     } as unknown as DebugLogger,
-    loopDetector: {
-      reset: vi.fn(),
-      turnStarted: vi.fn().mockResolvedValue(false),
-      check: vi.fn().mockReturnValue({
-        loopDetected: false,
-        stopRun: false,
-        nudgeText: undefined,
-      }),
-      consumePendingNudge: vi.fn().mockReturnValue(undefined),
-      checkpoint: vi.fn().mockReturnValue({}),
-      restore: vi.fn(),
-    } as unknown as LoopDetectionService,
+    loopDetector: createLoopDetectorStub(),
     todoContinuationService,
     ideContextTracker: {
       isEnabled: () => false,
