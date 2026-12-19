@@ -14,6 +14,7 @@ export function useQuotaReader(
   available: Parameters<typeof fetchAllQuotaInfo>[4],
   readAnthropic: Parameters<typeof fetchAllQuotaInfo>[5],
   readCodex: Parameters<typeof fetchAllQuotaInfo>[6],
+  readAntigravity: Parameters<typeof fetchAllQuotaInfo>[7],
 ): () => Promise<string[]> {
   return useCallback(
     () =>
@@ -25,6 +26,7 @@ export function useQuotaReader(
         available,
         readAnthropic,
         readCodex,
+        readAntigravity,
       ),
     [
       readSetting,
@@ -34,6 +36,7 @@ export function useQuotaReader(
       available,
       readAnthropic,
       readCodex,
+      readAntigravity,
     ],
   );
 }

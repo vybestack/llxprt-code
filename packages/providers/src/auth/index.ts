@@ -51,6 +51,7 @@ export { CodexOAuthProvider } from './codex-oauth-provider.js';
 export {
   getAnthropicUsageInfo,
   getAllAnthropicUsageInfo,
+  getAllAntigravityUsageInfo,
   getAllCodexUsageInfo,
   getAllCodexRateLimitResetCredits,
   getHigherPriorityAuth,

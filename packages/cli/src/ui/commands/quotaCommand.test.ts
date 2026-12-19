@@ -122,6 +122,7 @@ function makeCodexResetOauthManager(
       ]),
     ),
     getAllAnthropicUsageInfo: vi.fn().mockResolvedValue(new Map()),
+    getAllAntigravityUsageInfo: vi.fn().mockResolvedValue(new Map()),
     getAllCodexUsageInfo: vi.fn().mockResolvedValue(
       new Map([
         [
@@ -169,6 +170,10 @@ describe('quotaCommand', () => {
           optionalOAuthManagerMock().getAllAnthropicUsageInfo(globalThis.fetch),
         getAllCodexUsageInfo: () =>
           optionalOAuthManagerMock().getAllCodexUsageInfo(globalThis.fetch),
+        getAllAntigravityUsageInfo: () =>
+          optionalOAuthManagerMock().getAllAntigravityUsageInfo(
+            globalThis.fetch,
+          ),
         getAllCodexRateLimitResetCredits: () =>
           oauthManagerMock().getAllCodexRateLimitResetCredits(globalThis.fetch),
         hasCodexToken: async () =>
@@ -278,6 +283,9 @@ describe('quotaCommand', () => {
             ]),
           ),
         getAllCodexUsageInfo: vi
+          .fn()
+          .mockResolvedValue(new Map<string, Record<string, unknown>>()),
+        getAllAntigravityUsageInfo: vi
           .fn()
           .mockResolvedValue(new Map<string, Record<string, unknown>>()),
       };
