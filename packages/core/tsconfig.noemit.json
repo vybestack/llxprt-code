@@ -156,7 +156,6 @@
     "src/services/history/__tests__/density-history.test.ts",
     "src/services/history/circular-reference.test.ts",
     "src/services/image/imageOperationDispatch.test.ts",
-    "src/services/loopDetectionService.sequence.test.ts",
     "src/services/loopDetectionService.test.ts",
     "src/services/shellExecutionService.main.test.ts",
     "src/services/shellExecutionService.raceCondition.test.ts",
