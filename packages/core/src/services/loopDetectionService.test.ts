@@ -801,9 +801,32 @@ describe('LoopDetectionService sequence detection (issue #4155)', () => {
     expect(firstDetection?.nudgeText).toContain('read_file');
     expect(firstDetection?.nudgeText).toContain('search_file_content');
     expect(firstDetection?.nudgeText).toContain('file_path=');
+    // Nudged loops are observable: the first detection already logs.
+    expect(loggers.logLoopDetected).toHaveBeenCalledTimes(1);
     // The orchestrator consumes the pending nudge exactly once.
     expect(service.consumePendingNudge()).toBe(firstDetection?.nudgeText);
     expect(service.consumePendingNudge()).toBeUndefined();
+  });
+
+  it('caps nudge argument rendering and renders objects compactly', () => {
+    settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
+    const longValue = 'x'.repeat(500);
+    const lap = [
+      ['read_file', { file_path: longValue }],
+      ['run_shell_command', { command: 'bun test' }],
+      ['replace', { file_path: '/a', options: { nested: true } }],
+      ['search_file_content', { pattern: 'alpha' }],
+    ] as const;
+    feedLap(lap);
+    const detection = feedLap(lap).find((v) => v.loopDetected);
+    expect(detection?.nudgeText).toBeDefined();
+    const nudgeText = detection?.nudgeText ?? '';
+    expect(nudgeText).not.toContain(longValue);
+    expect(nudgeText).not.toContain('[object Object]');
+    expect(nudgeText).toContain('{"nested":true}');
+    // The repeated-summary portion stays bounded: the whole nudge is the
+    // fixed sentence plus at most the 600-char summary cap.
+    expect(nudgeText.length).toBeLessThanOrEqual(700);
   });
 
   it('does not trip after a single lap', () => {
@@ -902,6 +925,29 @@ describe('LoopDetectionService sequence detection (issue #4155)', () => {
     const restoredDetection = feedLap(lapOfEight).find((v) => v.loopDetected);
     expect(restoredDetection).toBeDefined();
     expect(restoredDetection?.stopRun).toBe(false);
+  });
+
+  it('restores a post-detection snapshot so the next detection is a stop', () => {
+    settingsOwner.writeUserParameter('toolCallLoopThreshold', -1);
+    // Lap 1 + lap 2: detection 1 fires (nudge verdict) and clears the
+    // window, leaving sequenceDetections = 1 on the live detector.
+    feedLap(lapOfEight);
+    const firstDetection = feedLap(lapOfEight).find((v) => v.loopDetected);
+    expect(firstDetection?.stopRun).toBe(false);
+    const postDetection = service.checkpoint();
+    // Partially feed lap 3 so the live state diverges, then roll back to
+    // the post-detection snapshot.
+    feedLap(lapOfEight.slice(0, 4));
+    service.restore(postDetection);
+    // The restored window is empty (the detection cleared it), so two
+    // fresh laps are needed. sequenceDetections survived the rollback as 1,
+    // so the next detection is the second one, which stops the run instead
+    // of nudging. (Dropping the sequenceDetections line from restore()
+    // resets it to 0 and this assertion flips to stopRun false.)
+    feedLap(lapOfEight);
+    const nextDetection = feedLap(lapOfEight).find((v) => v.loopDetected);
+    expect(nextDetection).toBeDefined();
+    expect(nextDetection?.stopRun).toBe(true);
   });
 
   it('stops on the 6th identical call with a lowered period-1 threshold', () => {
