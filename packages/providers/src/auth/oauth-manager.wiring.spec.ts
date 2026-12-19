@@ -36,6 +36,7 @@ const wiring = (() => {
 
   const getAnthropicUsageInfo = vi.fn();
   const getAllAnthropicUsageInfo = vi.fn();
+  const getAllAntigravityUsageInfo = vi.fn();
   const getAllCodexUsageInfo = vi.fn();
   const getAllCodexRateLimitResetCredits = vi.fn();
   const getHigherPriorityAuth = vi.fn();
@@ -50,6 +51,7 @@ const wiring = (() => {
     AuthStatusService,
     getAnthropicUsageInfo,
     getAllAnthropicUsageInfo,
+    getAllAntigravityUsageInfo,
     getAllCodexUsageInfo,
     getAllCodexRateLimitResetCredits,
     getHigherPriorityAuth,
@@ -77,6 +79,7 @@ void vi.mock('./auth-status-service.js', () => ({
 void vi.mock('./provider-usage-info.js', () => ({
   getAnthropicUsageInfo: wiring.getAnthropicUsageInfo,
   getAllAnthropicUsageInfo: wiring.getAllAnthropicUsageInfo,
+  getAllAntigravityUsageInfo: wiring.getAllAntigravityUsageInfo,
   getAllCodexUsageInfo: wiring.getAllCodexUsageInfo,
   getAllCodexRateLimitResetCredits: wiring.getAllCodexRateLimitResetCredits,
   getHigherPriorityAuth: wiring.getHigherPriorityAuth,
@@ -193,6 +196,7 @@ describe('OAuthManager wiring', () => {
 
     wiring.getAnthropicUsageInfo.mockResolvedValue(null);
     wiring.getAllAnthropicUsageInfo.mockResolvedValue(new Map());
+    wiring.getAllAntigravityUsageInfo.mockResolvedValue(new Map());
     wiring.getAllCodexUsageInfo.mockResolvedValue(new Map());
     wiring.getAllCodexRateLimitResetCredits.mockResolvedValue(new Map());
     wiring.getHigherPriorityAuth.mockResolvedValue(null);
@@ -396,6 +400,9 @@ describe('OAuthManager wiring', () => {
     wiring.getAllAnthropicUsageInfo.mockResolvedValue(
       new Map([['bucket-a', { usage: 1 }]]),
     );
+    wiring.getAllAntigravityUsageInfo.mockResolvedValue(
+      new Map([['bucket-a', { usage: 3 }]]),
+    );
     wiring.getAllCodexUsageInfo.mockResolvedValue(
       new Map([['bucket-a', { usage: 2 }]]),
     );
@@ -480,6 +487,14 @@ describe('OAuthManager wiring', () => {
       manager.getAllAnthropicUsageInfo(globalThis.fetch),
     ).resolves.toStrictEqual(new Map([['bucket-a', { usage: 1 }]]));
     expect(wiring.getAllAnthropicUsageInfo).toHaveBeenCalledWith(
+      globalThis.fetch,
+      tokenStore,
+    );
+
+    await expect(
+      manager.getAllAntigravityUsageInfo(globalThis.fetch),
+    ).resolves.toStrictEqual(new Map([['bucket-a', { usage: 3 }]]));
+    expect(wiring.getAllAntigravityUsageInfo).toHaveBeenCalledWith(
       globalThis.fetch,
       tokenStore,
     );

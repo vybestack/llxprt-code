@@ -59,6 +59,7 @@ export function useUtilityCommands(
     available,
     useBound(oauth, oauth.getAllAnthropicUsageInfo),
     useBound(oauth, oauth.getAllCodexUsageInfo),
+    useBound(oauth, oauth.getAllAntigravityUsageInfo),
   );
   const { stats } = useSessionStats();
   const statsRef = useRef(stats);
