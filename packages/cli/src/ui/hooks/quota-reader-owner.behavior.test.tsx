@@ -54,6 +54,7 @@ describe('quota reader mounted ownership', () => {
             () => false,
             async () => new Map(),
             async () => new Map(),
+            async () => new Map(),
           ),
         {
           initialProps: { current: owner },

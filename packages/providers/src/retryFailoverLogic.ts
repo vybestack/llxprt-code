@@ -10,6 +10,7 @@ import type { GenerateChatOptions } from './IProvider.js';
 import { raceWithAbort } from './utils/abortSignal.js';
 import { resetRetryErrorCounters } from './retryErrorClassification.js';
 import { resolveFailoverReason } from './retryDelayPolicy.js';
+import { getDelayDuration } from './retryAfterHeader.js';
 import { permitsBucketFailover } from './errors.js';
 import { isQuotaExhaustionError } from './utils/quotaExhaustion.js';
 import {
@@ -38,6 +39,46 @@ export function bucketRejectionReason(
     default:
       return 'provider-failed';
   }
+}
+
+/**
+ * The rejection is about this credential (its quota, billing or
+ * authorization), not about the provider, so another credential is not
+ * expected to hit it too.
+ */
+export function isCredentialSpecificReason(
+  reason: FailoverContext['triggeringReason'],
+): boolean {
+  return (
+    reason === 'quota-exhausted' ||
+    reason === 'payment' ||
+    reason === 'auth-rejected'
+  );
+}
+
+/**
+ * Backoff before the first send on the slot a failover moved to. A
+ * credential's own rejection (quota, payment, auth) says nothing about the
+ * next credential, so a fresh slot is tried at once (0). A provider-wide error
+ * keeps the #1564 backoff, Retry-After included. Going back to a slot this
+ * request already sent on backs off like a same-slot retry, ignoring the other
+ * slot's Retry-After, and grows the delay for the next revisit.
+ */
+export function consumeSwitchedSendDelay(
+  operations: Pick<ProviderRetryOperations, 'readLastSwitchRevisited'>,
+  state: { currentDelay: number },
+  rejection: { readonly error: unknown; readonly credentialSpecific: boolean },
+  maxDelayMs: number,
+): number {
+  const revisit = operations.readLastSwitchRevisited?.() === true;
+  if (!revisit && rejection.credentialSpecific) return 0;
+  const ms = getDelayDuration(
+    revisit ? undefined : rejection.error,
+    state.currentDelay,
+  );
+  if (revisit)
+    state.currentDelay = Math.min(maxDelayMs, state.currentDelay * 2);
+  return ms;
 }
 
 export interface FailoverState {

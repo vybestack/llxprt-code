@@ -39,14 +39,26 @@ export interface ProviderAliasEntry {
   filePath: string;
 }
 
+/** Mirrors providers/src/auth/types.ts (subset used here). */
+export interface SessionAuthPolicy {
+  readonly baseUrl?: string;
+  readonly profileName: string | null;
+  readonly bucketPrompt: unknown;
+  readonly bucketDelay: unknown;
+  readonly interactiveTimeoutMs: unknown;
+  readonly noBrowser: boolean;
+  readonly authOnly: boolean;
+}
+
 /** Mirrors providers/src/composition/runtimePlugins/types.ts. */
 export interface ProviderFactoryContext {
   readonly openaiApiKey: string | undefined;
   readonly openaiBaseUrl: string | undefined;
   readonly openaiProviderConfig: IProviderConfig;
-  readonly oauthManager: unknown;
+  readonly oauthManager: import('@vybestack/llxprt-code-providers/auth.js').OAuthManager;
   readonly config: Config | undefined;
   readonly authOnlyEnabled: boolean;
+  readonly readSessionAuthPolicy?: () => SessionAuthPolicy;
 }
 
 /** Mirrors providers/src/composition/runtimePlugins/types.ts. */

@@ -48,6 +48,7 @@ const OAUTH_OPERATIONS = Object.freeze([
   'ensureBucketsAuthenticated',
   'readFailoverBuckets',
   'getAllAnthropicUsageInfo',
+  'getAllAntigravityUsageInfo',
   'getAllCodexUsageInfo',
   'getAllCodexRateLimitResetCredits',
 ] as const satisfies ReadonlyArray<keyof OAuthManager>);

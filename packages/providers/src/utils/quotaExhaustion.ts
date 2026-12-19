@@ -5,6 +5,8 @@
  */
 
 import { getErrorStatus } from '@vybestack/llxprt-code-core/utils/retry.js';
+import { readAnthropicSubscriptionRejection } from './anthropicSubscriptionLimit.js';
+import { getReportedRetryAfterMs } from '../retryAfterHeader.js';
 
 /**
  * OpenAI and Codex codes/types that indicate account quota exhaustion.
@@ -67,17 +69,57 @@ export function findTerminalQuotaCode(errorData: unknown): string | undefined {
 }
 
 /**
- * Returns true only when the resolved HTTP status is 429 AND a terminal-quota
- * code is found at any position {@link collectCodeCandidates} inspects.
+ * Returns true only when the resolved HTTP status is 429 AND either a
+ * terminal-quota code is found at any position {@link collectCodeCandidates}
+ * inspects, or the Claude subscription headers say the account is past a
+ * usage window (issue #4162). Retrying the same credential cannot resolve
+ * either before the window resets.
  *
  * The 429 gate is deliberate: a terminal quota code on a 4xx that is already
  * non-retryable (OpenAI returns `billing_hard_limit_reached` as a 400) needs no
  * further classification, and a code echoed on a 5xx must stay retryable.
- *
- * Internal helper with exactly two production call sites
- * (shouldRetryOnError / shouldRetryError). Not exported from the package index.
  */
 export function isQuotaExhaustionError(error: unknown): boolean {
   if (getErrorStatus(error) !== 429) return false;
-  return findTerminalQuotaCode(error) !== undefined;
+  return (
+    findTerminalQuotaCode(error) !== undefined ||
+    readAnthropicSubscriptionRejection(error) !== undefined
+  );
+}
+
+/** The longest usage window (a week) plus a day of clock slack. */
+export const MAX_QUOTA_WINDOW_MS = 8 * 24 * 60 * 60 * 1000;
+
+/** Which usage window a quota rejection names, and when it ends. */
+export interface QuotaExhaustionWindow {
+  readonly claim?: string;
+  readonly resetAtMs?: number;
+}
+
+/**
+ * For a quota rejection, the window that was exceeded and when it resets: the
+ * Claude subscription reset when the provider names one, otherwise the
+ * Retry-After the provider sent. Undefined for anything that is not a quota
+ * rejection.
+ */
+export function readQuotaExhaustionWindow(
+  error: unknown,
+  nowMs: number = Date.now(),
+): QuotaExhaustionWindow | undefined {
+  if (!isQuotaExhaustionError(error)) return undefined;
+  const subscription = readAnthropicSubscriptionRejection(error);
+  const retryAfterMs = getReportedRetryAfterMs(error);
+  const reportedResetAtMs =
+    subscription?.resetAtMs ??
+    (retryAfterMs === undefined ? undefined : nowMs + retryAfterMs);
+  // The reset is provider input; no usage window is longer than a week, so a
+  // reset further out than that is not trusted to bench a credential longer.
+  const resetAtMs =
+    reportedResetAtMs === undefined
+      ? undefined
+      : Math.min(reportedResetAtMs, nowMs + MAX_QUOTA_WINDOW_MS);
+  return {
+    ...(subscription?.claim === undefined ? {} : { claim: subscription.claim }),
+    ...(resetAtMs === undefined ? {} : { resetAtMs }),
+  };
 }

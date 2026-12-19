@@ -463,6 +463,7 @@ export class InteractiveApplication {
       b(oauth, oauth.isAvailable),
       b(oauth, oauth.getAllAnthropicUsageInfo),
       b(oauth, oauth.getAllCodexUsageInfo),
+      b(oauth, oauth.getAllAntigravityUsageInfo),
       b(oauth, oauth.getAllCodexRateLimitResetCredits),
       b(oauth, oauth.hasCodexToken),
       b(oauth, oauth.listBuckets),

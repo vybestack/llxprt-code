@@ -20,6 +20,7 @@ import {
 } from '@vybestack/llxprt-code-providers';
 import type { CodexRateLimitResetCreditsResponse } from '@vybestack/llxprt-code-providers';
 import type { OAuthControl } from '../contexts/OAuthControlContext.js';
+import { NO_QUOTA_SUPPORTED_PROVIDERS } from './statsQuota.js';
 type QuotaOAuthControl = Pick<
   OAuthControl,
   | 'isAvailable'
@@ -160,9 +161,7 @@ async function statusAction(run: QuotaRun): Promise<void> {
     const quotaLines = await run.operations.fetchQuotaLines();
 
     if (quotaLines.length === 0) {
-      run.report.info(
-        'No quota information available. Supported providers: Claude Code (OAuth), Codex (OAuth), Z.ai, Synthetic, Chutes, Kimi.',
-      );
+      run.report.info(NO_QUOTA_SUPPORTED_PROVIDERS);
       return;
     }
 

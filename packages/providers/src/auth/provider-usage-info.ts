@@ -61,7 +61,8 @@ export async function getAnthropicUsageInfo(
   }
 }
 
-async function fetchAndStoreAnthropicUsage(
+async function fetchAndStoreTokenUsage(
+  providerLabel: string,
   bucket: string,
   accessToken: string,
   fetchFn: (
@@ -77,7 +78,7 @@ async function fetchAndStoreAnthropicUsage(
     }
   } catch (error) {
     logger.debug(
-      `Error fetching Anthropic usage info for bucket ${bucket}:`,
+      `Error fetching ${providerLabel} usage info for bucket ${bucket}:`,
       error,
     );
   }
@@ -140,10 +141,53 @@ export async function getAllAnthropicUsageInfo(
       token.expiry > nowInSeconds &&
       token.access_token.startsWith('sk-ant-oat01-')
     ) {
-      await fetchAndStoreAnthropicUsage(
+      await fetchAndStoreTokenUsage(
+        'Anthropic',
         bucket,
         token.access_token,
         (token) => fetchAnthropicUsage(requestFetch, token),
+        result,
+        logger,
+      );
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Get Antigravity usage information for all authenticated buckets.
+ * Returns a map of bucket name to usage info for all buckets that have
+ * valid, non-expired OAuth tokens.
+ *
+ * @param tokenStore - Token store to read from
+ */
+export async function getAllAntigravityUsageInfo(
+  requestFetch: NetworkFetch,
+  tokenStore: TokenStore,
+): Promise<Map<string, Record<string, unknown>>> {
+  const result = new Map<string, Record<string, unknown>>();
+
+  const buckets = await tokenStore.listBuckets('google-antigravity');
+  const bucketsToCheck = buckets.length > 0 ? buckets : ['default'];
+
+  const { fetchAntigravityUsage } = await import(
+    '@vybestack/llxprt-code-providers'
+  );
+
+  for (const bucket of bucketsToCheck) {
+    const token = await tokenStore.getToken('google-antigravity', bucket);
+    if (!token) {
+      continue;
+    }
+
+    const nowInSeconds = Math.floor(Date.now() / 1000);
+    if (token.expiry > nowInSeconds) {
+      await fetchAndStoreTokenUsage(
+        'Antigravity',
+        bucket,
+        token.access_token,
+        (token) => fetchAntigravityUsage(requestFetch, token),
         result,
         logger,
       );

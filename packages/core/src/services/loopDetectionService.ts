@@ -22,6 +22,22 @@ function isMarkdownWhitespace(ch: string | undefined): boolean {
 // Default threshold values (used when config is undefined)
 const DEFAULT_TOOL_CALL_LOOP_THRESHOLD = 50;
 const DEFAULT_CONTENT_LOOP_THRESHOLD = 50;
+const DEFAULT_TOOL_CALL_CYCLE_WINDOW = 20;
+const DEFAULT_TOOL_CALL_CYCLE_MAX_PERIOD = 10;
+/** Minimum calls in the repeated window (2p) for a period to be significant. */
+const MIN_SEQUENCE_WINDOW = 6;
+
+/**
+ * A tracked tool call: hash key plus the pre-rendered display fields for
+ * the nudge text. Only the capped summary strings are retained, never the
+ * raw args, so the window's memory is O(window x small) even for
+ * content-bearing tools (replace/write_file carry whole file bodies).
+ */
+interface TrackedToolCall {
+  readonly key: string;
+  readonly name: string;
+  readonly summary: string;
+}
 
 /**
  * Immutable snapshot of the attempt-mutable loop-detection state. The
@@ -31,6 +47,9 @@ const DEFAULT_CONTENT_LOOP_THRESHOLD = 50;
 export interface LoopDetectionSnapshot {
   readonly lastToolCallKey: string | null;
   readonly toolCallRepetitionCount: number;
+  readonly cycleCalls: readonly TrackedToolCall[];
+  readonly sequenceDetections: number;
+  readonly nudgeText: string | undefined;
   readonly streamContentHistory: string;
   readonly contentStats: ReadonlyMap<string, number[]>;
   readonly lastContentIndex: number;
@@ -47,6 +66,74 @@ function copyContentStats(
     copy.set(hash, [...indices]);
   }
   return copy;
+}
+
+/** Clones the cycle-window list so snapshots and restores do not alias. */
+function copyCycleCalls(source: readonly TrackedToolCall[]): TrackedToolCall[] {
+  return source.map((call) => ({ ...call }));
+}
+
+/** True when the last `period` calls all carry one key (period 1 in disguise). */
+function isSingleKeyLap(
+  calls: readonly TrackedToolCall[],
+  period: number,
+): boolean {
+  const lapTail = calls.slice(calls.length - period);
+  return lapTail.every((call) => call.key === lapTail[0].key);
+}
+
+/**
+ * Length of the trailing run of positions where `calls[i].key` equals
+ * `calls[i - period].key`. Bounded by the two-lap window `calls.length -
+ * period`, so the run stops before the window's first position.
+ */
+function trailingRunLength(
+  calls: readonly TrackedToolCall[],
+  period: number,
+): number {
+  let run = 0;
+  while (
+    run < calls.length - period &&
+    calls[calls.length - 1 - run].key ===
+      calls[calls.length - 1 - run - period].key
+  ) {
+    run++;
+  }
+  return run;
+}
+
+const NUDGE_ARGUMENT_MAX_LENGTH = 80;
+const NUDGE_SUMMARY_MAX_LENGTH = 600;
+
+/**
+ * Renders one tool-call argument value for the nudge text. Primitives are
+ * stringified directly; non-primitives use a compact JSON rendering so an
+ * object never degrades to "[object Object]". The cap is applied to the
+ * rendered string, so the per-value bound holds on the final text.
+ */
+function renderNudgeArgumentValue(value: unknown): string {
+  const rendered =
+    typeof value === 'object' && value !== null
+      ? JSON.stringify(value)
+      : String(value);
+  return truncateForNudge(rendered, NUDGE_ARGUMENT_MAX_LENGTH);
+}
+
+/**
+ * Renders the argument map of one call as `key=value` pairs. The result is
+ * capped, so storing it per tracked call bounds the window's memory.
+ */
+function renderArgsSummary(args: Record<string, unknown>): string {
+  return truncateForNudge(
+    Object.entries(args)
+      .map(([key, value]) => `${key}=${renderNudgeArgumentValue(value)}`)
+      .join(', '),
+    NUDGE_SUMMARY_MAX_LENGTH,
+  );
+}
+
+function truncateForNudge(text: string, maxLength: number): string {
+  return text.length <= maxLength ? text : `${text.slice(0, maxLength)}…`;
 }
 
 /**
@@ -183,7 +270,28 @@ export interface LoopDetectionPolicy {
   readonly maxTurnsPerPrompt?: number;
   readonly toolCallLoopThreshold?: number;
   readonly contentLoopThreshold?: number;
+  readonly toolCallCycleWindow?: number;
+  readonly toolCallCycleMaxPeriod?: number;
+  readonly toolCallCycleNudge?: boolean;
 }
+
+/**
+ * Verdict of a stream-event loop check. `stopRun` ends the run with the
+ * existing hard-stop semantics; `nudgeText` carries the end-of-context user
+ * message for the first tool-call-sequence detection in a prompt (issue
+ * #4155), which does NOT stop the run.
+ */
+export interface LoopDetectionVerdict {
+  readonly loopDetected: boolean;
+  readonly stopRun: boolean;
+  readonly nudgeText: string | undefined;
+}
+
+const NO_DETECTION: LoopDetectionVerdict = {
+  loopDetected: false,
+  stopRun: false,
+  nudgeText: undefined,
+};
 
 export class LoopDetectionService {
   private readonly config: Config;
@@ -192,6 +300,10 @@ export class LoopDetectionService {
   // Tool call tracking
   private lastToolCallKey: string | null = null;
   private toolCallRepetitionCount: number = 0;
+  // Tool-call sequence tracking (issue #4155)
+  private cycleCalls: TrackedToolCall[] = [];
+  private sequenceDetections = 0;
+  private nudgeText: string | undefined;
 
   // Content streaming tracking
   private streamContentHistory = '';
@@ -211,26 +323,57 @@ export class LoopDetectionService {
     this.config = config;
   }
 
+  /** Recursively sorts object keys so argument key order cannot hide a repeat. */
+  private sortedJson(value: unknown): string {
+    if (Array.isArray(value)) {
+      return `[${value.map((item) => this.sortedJson(item)).join(',')}]`;
+    }
+    if (typeof value === 'object' && value !== null) {
+      const entries = Object.entries(value as Record<string, unknown>)
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(
+          ([key, item]) => `${JSON.stringify(key)}:${this.sortedJson(item)}`,
+        );
+      return `{${entries.join(',')}}`;
+    }
+    // Non-object leaves are primitives JSON always serializes to a string.
+    return JSON.stringify(value);
+  }
+
   private getToolCallKey(toolCall: { name: string; args: object }): string {
-    const argsString = JSON.stringify(toolCall.args);
+    const argsString = this.sortedJson(toolCall.args);
     const keyString = `${toolCall.name}:${argsString}`;
     return createHash('sha256').update(keyString).digest('hex');
   }
 
   /**
-   * Processes a stream event and checks for loop conditions.
-   * @param event - The stream event to process
-   * @returns true if a loop is detected, false otherwise
+   * Processes a stream event and reports whether a loop was detected.
+   *
+   * `true` means "loop detected", NOT "run stopped": a nudge-only verdict
+   * (the first tool-call-sequence detection, issue #4155) also returns
+   * true. {@link check} is the verdict API that distinguishes the two.
    */
   addAndCheck(event: ServerAgentStreamEvent): boolean {
+    return this.check(event).loopDetected;
+  }
+
+  /**
+   * Processes a stream event and returns the full verdict, including the
+   * nudge text for the first tool-call-sequence detection (issue #4155).
+   */
+  check(event: ServerAgentStreamEvent): LoopDetectionVerdict {
     // Check if loop detection is disabled
     const loopDetectionEnabled = this.readPolicy().loopDetectionEnabled ?? true;
     if (!loopDetectionEnabled) {
-      return false;
+      return NO_DETECTION;
     }
 
     if (this.loopDetected) {
-      return true;
+      return {
+        loopDetected: true,
+        stopRun: true,
+        nudgeText: undefined,
+      };
     }
 
     switch (event.type) {
@@ -238,15 +381,26 @@ export class LoopDetectionService {
         // content chanting only happens in one single stream, reset if there
         // is a tool call in between
         this.resetContentTracking();
-        this.loopDetected = this.checkToolCallLoop(event.value);
-        break;
+        return this.checkToolCallLoop(event.value);
       case AgentEventType.Content:
         this.loopDetected = this.checkContentLoop(event.value);
-        break;
+        return this.loopDetected
+          ? { loopDetected: true, stopRun: true, nudgeText: undefined }
+          : NO_DETECTION;
       default:
-        break;
+        return NO_DETECTION;
     }
-    return this.loopDetected;
+  }
+
+  /**
+   * The pending nudge text from the most recent first sequence detection,
+   * consumed by the orchestrator when it delivers the nudge request. Returns
+   * undefined when no nudge is pending.
+   */
+  consumePendingNudge(): string | undefined {
+    const text = this.nudgeText;
+    this.nudgeText = undefined;
+    return text;
   }
 
   /**
@@ -284,32 +438,147 @@ export class LoopDetectionService {
     return false;
   }
 
-  private checkToolCallLoop(toolCall: { name: string; args: object }): boolean {
+  private checkToolCallLoop(toolCall: {
+    name: string;
+    args: Record<string, unknown>;
+  }): LoopDetectionVerdict {
     const threshold =
       this.readPolicy().toolCallLoopThreshold ??
       DEFAULT_TOOL_CALL_LOOP_THRESHOLD;
-    if (threshold === -1) {
-      return false; // Disabled
-    }
     const key = this.getToolCallKey(toolCall);
-    if (this.lastToolCallKey === key) {
-      this.toolCallRepetitionCount++;
-    } else {
-      this.lastToolCallKey = key;
-      this.toolCallRepetitionCount = 1;
+    if (threshold !== -1) {
+      if (this.lastToolCallKey === key) {
+        this.toolCallRepetitionCount++;
+      } else {
+        this.lastToolCallKey = key;
+        this.toolCallRepetitionCount = 1;
+      }
+      if (this.toolCallRepetitionCount >= threshold) {
+        logLoopDetected(
+          this.config,
+          new LoopDetectedEvent(
+            LoopType.CONSECUTIVE_IDENTICAL_TOOL_CALLS,
+            this.promptId,
+          ),
+          this.readTelemetry(),
+        );
+        this.loopDetected = true;
+        return { loopDetected: true, stopRun: true, nudgeText: undefined };
+      }
     }
-    if (this.toolCallRepetitionCount >= threshold) {
-      logLoopDetected(
-        this.config,
-        new LoopDetectedEvent(
-          LoopType.CONSECUTIVE_IDENTICAL_TOOL_CALLS,
-          this.promptId,
-        ),
-        this.readTelemetry(),
-      );
-      return true;
+    return this.checkSequenceLoop(key, toolCall);
+  }
+
+  /**
+   * Sequence detection (issue #4155): keeps the last `toolCallCycleWindow`
+   * tool-call keys of the current prompt and, for each period p up to
+   * `toolCallCycleMaxPeriod`, measures the trailing run in which every call
+   * equals the call p positions earlier. A period p >= 2 run of length >= 2p
+   * (two full laps) is a repeating tool-call sequence.
+   *
+   * A period only counts when its two-lap window reaches
+   * {@link MIN_SEQUENCE_WINDOW} calls: a period-2 pattern trips after just
+   * four calls, which is normal verify/fix alternation, not a loop. The
+   * single-distinct-key lap rule excludes A,A-style runs (period 1 in
+   * disguise); periods 3 and up trip once their window reaches 6 calls.
+   */
+  private checkSequenceLoop(
+    key: string,
+    toolCall: { name: string; args: Record<string, unknown> },
+  ): LoopDetectionVerdict {
+    const maxPeriod =
+      this.readPolicy().toolCallCycleMaxPeriod ??
+      DEFAULT_TOOL_CALL_CYCLE_MAX_PERIOD;
+    if (maxPeriod === -1) {
+      return NO_DETECTION;
     }
-    return false;
+    // Clamped like the window below: the registry validate is not
+    // enforced on writeUserParameter, and a programmatic MAX_SAFE_INTEGER
+    // would make the period scan effectively infinite.
+    const boundedMaxPeriod = Number.isFinite(maxPeriod)
+      ? Math.max(0, Math.trunc(maxPeriod))
+      : DEFAULT_TOOL_CALL_CYCLE_MAX_PERIOD;
+    // Clamped because slice(-0) returns the whole array and NaN defeats
+    // every comparison; the registry validate is not enforced on
+    // writeUserParameter.
+    const configuredWindow =
+      this.readPolicy().toolCallCycleWindow ?? DEFAULT_TOOL_CALL_CYCLE_WINDOW;
+    const window = Number.isFinite(configuredWindow)
+      ? Math.max(1, Math.trunc(configuredWindow))
+      : DEFAULT_TOOL_CALL_CYCLE_WINDOW;
+    this.cycleCalls.push({
+      key,
+      name: toolCall.name,
+      summary: renderArgsSummary(toolCall.args),
+    });
+    if (this.cycleCalls.length > window) {
+      this.cycleCalls = this.cycleCalls.slice(-window);
+    }
+    const calls = this.cycleCalls;
+    // Eligible periods run from the significance floor
+    // (ceil(MIN_SEQUENCE_WINDOW / 2), so a period-2 window of 4 calls
+    // never counts) up to both the configured max and the largest period
+    // the window can hold two laps of. The upper bound matters: with the
+    // window full at 20, periods 3-9 are still tested on every call, and
+    // without it a registry-legal maxPeriod of 1000 scans ~10^6 periods
+    // per tool call.
+    const firstPeriod = Math.ceil(MIN_SEQUENCE_WINDOW / 2);
+    const lastPeriod = Math.min(boundedMaxPeriod, Math.floor(calls.length / 2));
+    for (let p = firstPeriod; p <= lastPeriod; p++) {
+      // A trailing lap of one repeated key is period 1 in disguise; the
+      // consecutive-identical detector owns that case.
+      if (isSingleKeyLap(calls, p)) continue;
+      // `run` counts trailing positions where call[i] == call[i-p]; once
+      // run >= p the last p calls exactly repeat the p before them, i.e. two
+      // full laps of the period.
+      if (trailingRunLength(calls, p) >= p) {
+        return this.handleSequenceDetection(p, calls.slice(-2 * p));
+      }
+    }
+    return NO_DETECTION;
+  }
+
+  private handleSequenceDetection(
+    period: number,
+    repeatedLap: readonly TrackedToolCall[],
+  ): LoopDetectionVerdict {
+    this.sequenceDetections++;
+    // Every sequence detection is observable, whether it nudges or stops.
+    logLoopDetected(
+      this.config,
+      new LoopDetectedEvent(
+        LoopType.REPEATING_TOOL_CALL_SEQUENCE,
+        this.promptId,
+      ),
+      this.readTelemetry(),
+    );
+    const nudgeEnabled = this.readPolicy().toolCallCycleNudge ?? true;
+    if (this.sequenceDetections === 1 && nudgeEnabled) {
+      this.nudgeText = this.buildSequenceNudge(period, repeatedLap);
+      this.cycleCalls = [];
+      return {
+        loopDetected: true,
+        stopRun: false,
+        nudgeText: this.nudgeText,
+      };
+    }
+    this.loopDetected = true;
+    // The run is ending: drop the window and any nudge a previous
+    // detection left pending so it cannot be delivered for a dead run.
+    this.cycleCalls = [];
+    this.nudgeText = undefined;
+    return { loopDetected: true, stopRun: true, nudgeText: undefined };
+  }
+
+  private buildSequenceNudge(
+    period: number,
+    repeatedLap: readonly TrackedToolCall[],
+  ): string {
+    const lap = repeatedLap.slice(repeatedLap.length - period);
+    const summary = lap
+      .map((call) => `${call.name} (${call.summary})`)
+      .join(', ');
+    return `Loop detected: the model is repeating itself. The same ${period}-call sequence has now run twice. Repeated: ${truncateForNudge(summary, NUDGE_SUMMARY_MAX_LENGTH)}. If this continues the job will fail. Change your approach now.`;
   }
 
   /**
@@ -504,6 +773,7 @@ export class LoopDetectionService {
   reset(promptId: string): void {
     this.promptId = promptId;
     this.resetToolCallCount();
+    this.resetSequenceTracking();
     this.resetContentTracking();
     this.resetTurnTracking();
     this.loopDetected = false;
@@ -522,6 +792,9 @@ export class LoopDetectionService {
     return {
       lastToolCallKey: this.lastToolCallKey,
       toolCallRepetitionCount: this.toolCallRepetitionCount,
+      cycleCalls: copyCycleCalls(this.cycleCalls),
+      sequenceDetections: this.sequenceDetections,
+      nudgeText: this.nudgeText,
       streamContentHistory: this.streamContentHistory,
       contentStats: copyContentStats(this.contentStats),
       lastContentIndex: this.lastContentIndex,
@@ -537,6 +810,9 @@ export class LoopDetectionService {
   restore(snapshot: LoopDetectionSnapshot): void {
     this.lastToolCallKey = snapshot.lastToolCallKey;
     this.toolCallRepetitionCount = snapshot.toolCallRepetitionCount;
+    this.cycleCalls = copyCycleCalls(snapshot.cycleCalls);
+    this.sequenceDetections = snapshot.sequenceDetections;
+    this.nudgeText = snapshot.nudgeText;
     this.streamContentHistory = snapshot.streamContentHistory;
     this.contentStats = copyContentStats(snapshot.contentStats);
     this.lastContentIndex = snapshot.lastContentIndex;
@@ -547,6 +823,12 @@ export class LoopDetectionService {
   private resetToolCallCount(): void {
     this.lastToolCallKey = null;
     this.toolCallRepetitionCount = 0;
+  }
+
+  private resetSequenceTracking(): void {
+    this.cycleCalls = [];
+    this.sequenceDetections = 0;
+    this.nudgeText = undefined;
   }
 
   private resetContentTracking(resetHistory = true): void {

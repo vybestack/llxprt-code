@@ -26,6 +26,20 @@ const DEFAULT_TOOL_CALL_LOOP_THRESHOLD = 50;
 const DEFAULT_CONTENT_LOOP_THRESHOLD = 50;
 const CONTENT_CHUNK_SIZE = 50;
 
+const createToolCallRequestEvent = (
+  name: string,
+  args: Record<string, unknown>,
+): ServerToolCallRequestEvent => ({
+  type: AgentEventType.ToolCallRequest,
+  value: {
+    name,
+    args,
+    callId: 'test-id',
+    isClientInitiated: false,
+    prompt_id: 'test-prompt-id',
+  },
+});
+
 describe('LoopDetectionService', () => {
   let service: LoopDetectionService;
   let mockConfig: Config;
@@ -51,20 +65,6 @@ describe('LoopDetectionService', () => {
   afterEach(async () => {
     await settingsOwner.dispose();
     await mockConfig.dispose();
-  });
-
-  const createToolCallRequestEvent = (
-    name: string,
-    args: Record<string, unknown>,
-  ): ServerToolCallRequestEvent => ({
-    type: AgentEventType.ToolCallRequest,
-    value: {
-      name,
-      args,
-      callId: 'test-id',
-      isClientInitiated: false,
-      prompt_id: 'test-prompt-id',
-    },
   });
 
   const createContentEvent = (content: string): ServerContentEvent => ({
@@ -109,20 +109,17 @@ describe('LoopDetectionService', () => {
     });
 
     it('should not detect a loop for different tool calls', () => {
-      const event1 = createToolCallRequestEvent('testTool', {
-        param: 'value1',
-      });
-      const event2 = createToolCallRequestEvent('testTool', {
-        param: 'value2',
-      });
-      const event3 = createToolCallRequestEvent('anotherTool', {
-        param: 'value1',
-      });
+      // Issue #4155: a call pattern that genuinely repeats (here a 3-call
+      // lap) is now detected as a repeating sequence, so this keeps the
+      // original intent — distinct, non-repeating calls stay quiet — by
+      // varying each call instead of cycling a fixed lap.
+      const eventFor = (index: number): ServerToolCallRequestEvent =>
+        createToolCallRequestEvent('testTool', { param: `value${index}` });
 
       for (let i = 0; i < DEFAULT_TOOL_CALL_LOOP_THRESHOLD - 2; i++) {
-        expect(service.addAndCheck(event1)).toBe(false);
-        expect(service.addAndCheck(event2)).toBe(false);
-        expect(service.addAndCheck(event3)).toBe(false);
+        expect(service.addAndCheck(eventFor(i * 3))).toBe(false);
+        expect(service.addAndCheck(eventFor(i * 3 + 1))).toBe(false);
+        expect(service.addAndCheck(eventFor(i * 3 + 2))).toBe(false);
       }
     });
 
@@ -730,7 +727,6 @@ describe('LoopDetectionService', () => {
     });
   });
 });
-
 describe('LoopDetectionService Max Turns Detection', () => {
   let service: LoopDetectionService;
   let mockConfig: Config;

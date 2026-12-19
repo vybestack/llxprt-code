@@ -13,6 +13,24 @@ import {
   normalizeTokenUsageLogLevel,
 } from '../tokenUsageLogLevel.js';
 
+/** True when `value` is an integer in the inclusive [min, max] range. */
+function isIntegerInRange(value: unknown, min: number, max: number): boolean {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= min &&
+    value <= max
+  );
+}
+
+/** True when `value` is a period option: -1 (disabled) or 1..max. */
+function isPeriodOption(value: unknown, max: number): boolean {
+  return (
+    (typeof value === 'number' && value === -1) ||
+    isIntegerInRange(value, 1, max)
+  );
+}
+
 export const REGISTRY_ENTRIES_PART_2: readonly SettingSpec[] = deepFreezeTable<
   readonly SettingSpec[]
 >([
@@ -117,6 +135,63 @@ export const REGISTRY_ENTRIES_PART_2: readonly SettingSpec[] = deepFreezeTable<
           'toolCallLoopThreshold must be a positive integer or -1 for unlimited',
       };
     },
+  },
+  {
+    key: 'toolCallCycleWindow',
+    category: 'cli-behavior',
+    owner: 'agent-policy',
+    propagation: 'next-turn',
+    description:
+      'Number of recent tool calls tracked for repeating-sequence loop detection (default: 20)',
+    type: 'number',
+    persistToProfile: true,
+    default: 20,
+    validate: (value: unknown): ValidationResult => {
+      if (
+        typeof value === 'number' &&
+        Number.isInteger(value) &&
+        value > 0 &&
+        value <= 1000
+      ) {
+        return { success: true, value };
+      }
+      return {
+        success: false,
+        message: 'toolCallCycleWindow must be an integer between 1 and 1000',
+      };
+    },
+  },
+  {
+    key: 'toolCallCycleMaxPeriod',
+    category: 'cli-behavior',
+    owner: 'agent-policy',
+    propagation: 'next-turn',
+    description:
+      'Longest repeating tool-call sequence period detected (default: 10, -1 = disabled)',
+    type: 'number',
+    persistToProfile: true,
+    default: 10,
+    validate: (value: unknown): ValidationResult => {
+      if (isPeriodOption(value, 1000)) {
+        return { success: true, value };
+      }
+      return {
+        success: false,
+        message:
+          'toolCallCycleMaxPeriod must be an integer between 1 and 1000, or -1 to disable sequence detection',
+      };
+    },
+  },
+  {
+    key: 'toolCallCycleNudge',
+    category: 'cli-behavior',
+    owner: 'agent-policy',
+    propagation: 'next-turn',
+    description:
+      'Send a nudge message instead of stopping on the first repeating tool-call sequence detection (default: true)',
+    type: 'boolean',
+    persistToProfile: true,
+    default: true,
   },
   {
     key: 'contentLoopThreshold',

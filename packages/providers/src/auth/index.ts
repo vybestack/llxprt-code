@@ -19,6 +19,7 @@ export type {
 } from './types.js';
 export type {
   OAuthManagerRuntimeMessageBusDeps,
+  SessionAuthPolicy,
   OAuthProvider,
   AuthCompletionOptions,
   AuthenticatorInterface,
@@ -50,6 +51,7 @@ export { CodexOAuthProvider } from './codex-oauth-provider.js';
 export {
   getAnthropicUsageInfo,
   getAllAnthropicUsageInfo,
+  getAllAntigravityUsageInfo,
   getAllCodexUsageInfo,
   getAllCodexRateLimitResetCredits,
   getHigherPriorityAuth,

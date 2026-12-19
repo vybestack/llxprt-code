@@ -59,6 +59,12 @@ export interface ISecureStore {
   delete(key: string): Promise<boolean>;
   list(options?: { readonly strict?: boolean }): Promise<string[]>;
   has(key: string): Promise<boolean>;
+  /**
+   * Rejects with a LOCKED store error when the OS keychain is locked to this
+   * session, so an absent credential is not mistaken for "never logged in"
+   * (issue #4162). Resolves when the keychain is reachable or not in use.
+   */
+  assertKeychainReachable?(): Promise<void>;
 }
 
 /**

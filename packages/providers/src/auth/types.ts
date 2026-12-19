@@ -6,6 +6,7 @@ import type { InteractiveAuthPromptOperation } from '@vybestack/llxprt-code-core
  */
 
 import type { OAuthProfileReads } from './oauth-profile-reads.js';
+import type { SlotCooldownStore } from './oauthSlotCooldowns.js';
 import type { ProviderRuntimeContext } from '@vybestack/llxprt-code-core/runtime/providerRuntimeContext.js';
 import type { Config } from '@vybestack/llxprt-code-core/config/config.js';
 import type { MessageBus } from '@vybestack/llxprt-code-core/confirmation-bus/message-bus.js';
@@ -52,6 +53,8 @@ export interface OAuthManagerRuntimeMessageBusDeps {
   messageBus?: MessageBus;
   config?: Config;
   invalidateAuthCaches?: (providerName: string) => void;
+  /** Where quota cooldowns are shared; defaults to the machine-wide file. */
+  slotCooldowns?: SlotCooldownStore;
   readAuthIdentity?: () => Pick<
     ProviderRuntimeContext,
     'runtimeId' | 'runtimeKind'

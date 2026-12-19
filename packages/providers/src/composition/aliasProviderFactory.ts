@@ -25,6 +25,7 @@ import { AnthropicProvider } from '../anthropic/AnthropicProvider.js';
 import type { ProviderManager } from '../ProviderManager.js';
 import { type IProviderConfig } from '../types/IProviderConfig.js';
 import type { OAuthManager } from '../auth/index.js';
+import type { SessionAuthPolicy } from '../auth/types.js';
 import type { OAuthManager as OAuthManagerContract } from '@vybestack/llxprt-code-auth';
 import type { IModel } from '../IModel.js';
 import {
@@ -491,6 +492,12 @@ export interface RegisterAliasProvidersOptions {
    * warning.
    */
   providerContributions?: ProviderContributionRegistry;
+  /**
+   * Reads the owner's live session auth policy so alias factories can gate
+   * interactive flows (e.g. plugin OAuth login) on settings like
+   * `auth.noBrowser` that the OAuthManager was not constructed with.
+   */
+  readSessionAuthPolicy?: () => SessionAuthPolicy;
 }
 
 /**
@@ -583,6 +590,7 @@ export function registerAliasProviders(
     oauthManager,
     config,
     authOnlyEnabled,
+    readSessionAuthPolicy: options.readSessionAuthPolicy,
   };
 
   const entries = [

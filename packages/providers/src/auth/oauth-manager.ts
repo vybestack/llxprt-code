@@ -56,6 +56,10 @@ import {
 } from './OAuthBucketManager.js';
 import { enumerateStoredSlots } from './allSlotSelection.js';
 import {
+  createDefaultSlotCooldownStore,
+  type SlotCooldownStore,
+} from './oauthSlotCooldowns.js';
+import {
   createOAuthProfileReads,
   type OAuthProfileReads,
 } from './oauth-profile-reads.js';
@@ -67,6 +71,7 @@ import { AuthStatusService } from './auth-status-service.js';
 import {
   getAnthropicUsageInfo,
   getAllAnthropicUsageInfo,
+  getAllAntigravityUsageInfo,
   getAllCodexUsageInfo,
   getAllCodexRateLimitResetCredits,
   getHigherPriorityAuth,
@@ -303,12 +308,15 @@ export class OAuthManager implements BucketFailoverOAuthManagerLike {
       runtimeDeps?.invalidateAuthCaches,
     );
     this.browserProfileStore = new BrowserProfileAssociationStore();
-    this.slotRecovery = this.createSlotRecovery();
+    this.slotRecovery = this.createSlotRecovery(
+      runtimeDeps?.slotCooldowns ?? createDefaultSlotCooldownStore(),
+    );
   }
 
-  private createSlotRecovery(): OAuthSlotRecovery {
+  private createSlotRecovery(cooldowns: SlotCooldownStore): OAuthSlotRecovery {
     return new OAuthSlotRecovery({
       owner: this,
+      cooldowns,
       bucketManager: this.bucketManager,
       hasOAuthProvider: (name) =>
         this.providerRegistry.getProvider(name) !== undefined,
@@ -322,6 +330,9 @@ export class OAuthManager implements BucketFailoverOAuthManagerLike {
           this.profileReads,
         ),
       listStoredBuckets: (name) => this.listBuckets(name),
+      assertCredentialsReadable: async () => {
+        await this.tokenStore.assertCredentialsReadable?.();
+      },
       getToken: (name, metadata) => this.getToken(name, metadata),
       readAttemptToken: (name, slot) =>
         this.foreground.accept((signal) =>
@@ -952,6 +963,16 @@ export class OAuthManager implements BucketFailoverOAuthManagerLike {
     requestFetch: NetworkFetch,
   ): Promise<Map<string, Record<string, unknown>>> {
     return getAllAnthropicUsageInfo(requestFetch, this.tokenStore);
+  }
+
+  /**
+   * Get Antigravity usage information for all authenticated buckets.
+   * Returns a map of bucket name to usage info for all buckets that have valid OAuth tokens.
+   */
+  async getAllAntigravityUsageInfo(
+    requestFetch: NetworkFetch,
+  ): Promise<Map<string, Record<string, unknown>>> {
+    return getAllAntigravityUsageInfo(requestFetch, this.tokenStore);
   }
 
   /**

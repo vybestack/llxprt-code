@@ -300,6 +300,12 @@ export interface BucketFailoverHandler {
   tryFailover(context?: FailoverContext): Promise<boolean>;
 
   /**
+   * Whether the last successful failover went back to a bucket this request
+   * already sent on. A fresh bucket can be tried at once; a revisit backs off.
+   */
+  lastSwitchRevisited?(): boolean;
+
+  /**
    * Check if bucket failover is enabled
    */
   isEnabled(): boolean;

@@ -23,6 +23,19 @@ import {
   type SecureStoreErrorCode,
 } from './secure-store-errors.js';
 
+/**
+ * macOS errSecInteractionNotAllowed: the login keychain is locked to this
+ * security session, typically an SSH login or a tmux server first started
+ * over SSH (issue #4162). Reads come back null from the binding; writes fail
+ * with this message. It is still classified UNAVAILABLE, so reads and writes
+ * degrade to the encrypted fallback exactly as before; only the availability
+ * probe in SecureStore records it.
+ */
+export function isInteractionNotAllowedError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  return msg.toLowerCase().includes('user interaction is not allowed');
+}
+
 function isErrorWithCode(value: unknown): value is { code: string } {
   return (
     typeof value === 'object' &&

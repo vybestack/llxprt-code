@@ -525,6 +525,28 @@ describe('base + @vybestack/llxprt-plugin-google-gemini install', () => {
           pluginId: release.name,
           config: { ...GEMINI_ALIAS_CONFIG },
         },
+        {
+          alias: 'google-ai-plan',
+          pluginId: release.name,
+          config: {
+            name: 'google-ai-plan',
+            baseProvider: 'google-ai-plan',
+            'base-url': 'https://generativelanguage.googleapis.com',
+            description: 'Google AI subscription (OAuth only)',
+            defaultModel: 'gemini-4-neon',
+          },
+        },
+        {
+          alias: 'google-antigravity',
+          pluginId: release.name,
+          config: {
+            name: 'google-antigravity',
+            baseProvider: 'google-antigravity',
+            'base-url': 'https://daily-cloudcode-pa.googleapis.com',
+            description: 'Google Antigravity (OAuth only)',
+            defaultModel: 'gemini-4-neon',
+          },
+        },
       ]);
     });
   });

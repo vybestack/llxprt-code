@@ -11,6 +11,7 @@
 import type { Config } from '@vybestack/llxprt-code-core/config/config.js';
 import type { McpAuthProviderFactory } from '@vybestack/llxprt-code-mcp';
 import type { OAuthManager } from '../../auth/index.js';
+import type { SessionAuthPolicy } from '../../auth/types.js';
 import type { IProvider } from '../../IProvider.js';
 import type { IProviderConfig } from '../../types/IProviderConfig.js';
 import type {
@@ -30,6 +31,13 @@ export interface ProviderFactoryContext {
   readonly oauthManager: OAuthManager;
   readonly config: Config | undefined;
   readonly authOnlyEnabled: boolean;
+  /**
+   * Reads the owner's session auth policy (e.g. `auth.noBrowser`). Providers
+   * that gate interactive flows need this because the manager's own
+   * `isBrowserDisabled()` only covers the session policy it was constructed
+   * with, which may differ from the owner's live settings.
+   */
+  readonly readSessionAuthPolicy?: () => SessionAuthPolicy;
 }
 
 /**
