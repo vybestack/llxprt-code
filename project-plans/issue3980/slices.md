@@ -2,19 +2,19 @@
 
 Plan: PLAN-20261112-AGENT-API. Target milestone: 0.12.0. Parent: #3980. Boundary burn-down: #4037.
 
-Each numbered section below is a complete issue body, beginning with its proposed issue title. P01 records delivered files in merged PR #4076; other file paths marked **new** are planned additions. Magnitudes include production and behavior-test additions/changes; deletions are listed separately and are not scope caps. P01 is issue #4039 / PR #4076; no further issue numbers have been allocated by this planning task.
+Each numbered section below is a complete issue body, beginning with its proposed issue title. P01 records delivered files in merged PR #4076; other file paths marked **new** are planned additions. Deletions are listed separately. P01 is issue #4039 / PR #4076; no further issue numbers have been allocated by this planning task.
 
 Every issue inherits the verification and PR rules in `adaptation-plan.md`: test-first Bun tests, real boundary behavior, no weakened checks, short-lived branch from main, one slice per PR, `Refs #3980`, `Refs #4037` when retiring baseline sites, and `Fixes #<slice-issue>` only after its exit criteria pass. The parent closes only after the final deletion slice.
 
-The 30 slices (completed P01 plus 29 remaining) and their dependencies/magnitudes match the roadmap. Start with P01a, then P02-P04, P05a, P05b and P06-P28; P01 is delivery history, not reopened work. Total 55,500-89,100 LoC includes P01's historical estimate; remaining planned work is 54,100-86,900 authored LoC. Relocation is separate: P05a 4,600-6,000 and P26 2,000-5,000, totaling 6,600-11,000 LoC. D14-D20, the policy translation matrix and approved offline import are inherited contracts. Q1 is decided through D20; Q4/Q5 use Option A with separate changed-outcome fixtures. Q2/Q3 remain decided. There are no open product-choice gates within this scope; the three direct-control changes are excluded, with current outcomes pinned as parity rather than treated as approved changes. P23-P26 merge independently before the atomic P27 Ink switch.
+The 30 slices (completed P01 plus 29 remaining) and their dependencies match the roadmap. Start with P01a, then P10, then P02-P04, P05a, P05b and P06-P28; P01 is delivery history, not reopened work. Slices are sized by contract, not by line counts. D14-D20, the policy translation matrix and approved offline import are inherited contracts. Q1 is decided through D20; Q4/Q5 use Option A with separate changed-outcome fixtures. Q2/Q3 remain decided. There are no open product-choice gates within this scope; the three direct-control changes are excluded, with current outcomes pinned as parity rather than treated as approved changes. P23-P26 merge independently before the atomic P27 Ink switch.
 
 ## P01: Create agent-core contracts and enforce its import boundary
 
-**Plan:** PLAN-20261112-AGENT-API.P01. **Status:** implemented and merged in PR #4076 (branch `issue4039`, issue #4039). **Dependencies:** none; historical implementation scope below. **Magnitude:** 1,400-2,200 LoC added/changed, including tests. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P01. **Status:** implemented and merged in PR #4076 (branch `issue4039`, issue #4039). **Dependencies:** none; historical implementation scope below. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
 
 ### Scope
 
-This section records the delivered pre-D19 scope, not new work. Its magnitude is the original estimate, not a measured PR diff. Do not reopen P01 or recreate its package, boundary guard or contracts. P01a owns the subsequent policy/shell and import contract amendments.
+This section records the delivered pre-D19 scope, not new work. Do not reopen P01 or recreate its package, boundary guard or contracts. P01a owns the subsequent policy/shell and import contract amendments.
 
 Create the pure package and closed definition schemas. Complete the HTML value types, typed errors and fake ports without importing legacy core. Register the package in build, test discovery, packaging and CI from the first commit. This slice exports contracts and validation, not a stub createAgent pretending to be usable.
 
@@ -66,11 +66,11 @@ Completed by [PR #4076](https://github.com/vybestack/llxprt-code/pull/4076), bra
 
 ## P01a: Amend the delivered contracts for policy parity, hooks and offline import
 
-**Plan:** PLAN-20261112-AGENT-API.P01a. **Dependencies:** completed P01 / merged PR #4076. **Magnitude:** 1,600-2,600 LoC added/changed, including tests. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P01a. **Dependencies:** completed P01 / merged PR #4076. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
 
 ### Scope
 
-Amend the existing package in place before P02. Preserve delivered D14-D17 ownership and the import boundary, extending the value types for D20 without weakening replay/accounting guarantees. Replace the pre-D19 policy/shell shapes and their fixtures with the approved shapes, without a compatibility union, parallel schema or facade. Add approved Q2 import value contracts and D20 hook contracts; importer behavior remains P14 and hook adaptation remains P17. This slice supplies native regex compilation/definition validation, not a runtime permission evaluator.
+Amend the existing package in place before P10. Preserve delivered D14-D17 ownership and the import boundary, extending the value types for D20 without weakening replay/accounting guarantees. Replace the pre-D19 policy/shell shapes and their fixtures with the approved shapes, without a compatibility union, parallel schema or facade. Add approved Q2 import value contracts and D20 hook contracts; importer behavior remains P14 and hook adaptation remains P17. This slice supplies native regex compilation/definition validation, not a runtime permission evaluator.
 
 ### Packages and files
 
@@ -78,20 +78,20 @@ Amend the existing package in place before P02. Preserve delivered D14-D17 owner
 
 ### Public contract
 
-D20 adds beforeToolSelection/afterModel to Interceptors. All three model-hook points return HookEventResult<T>: one effective control/value with final-field provenance, reason/stopReason/systemMessage/suppressOutput/context, plus independent configured-order HookAuditEntry records. Value and audit can coexist with stop/block; core never applies audit entries as patches. Add HookProvenance, HookRequestPatch, RequestBoundary (absent/valid/malformed), HookModelResponse, BeforeModelEffect, AfterModelEffect, HookStop and typed HookError (including model-not-allowed and tool-set-widened). ModelRequestView includes the selected ModelRef. ModelRequest gains typed ModelToolChoice; ModelParameters gains topP, responseJsonSchema and reasoning.includeInOutput, while settings.systemInstruction maps to request-local instructions. Interceptors.deadlineMs is a single-hook default, not a configured event's batch cutoff; configured hook deadlines remain individual and the turn deadline bounds the event.
+D20 adds beforeToolSelection/afterModel to Interceptors. All three model-hook points return HookEventResult<T>: one effective control/value with final-field provenance, reason/stopReason/systemMessage/suppressOutput/context, plus independent configured-order HookAuditEntry records. Value and audit can coexist with stop/block; core never applies audit entries as patches. `HookEventResult.effective.control` is the streamed resolution only; direct-path control resolution is host-kit (P11). Add HookProvenance, HookRequestPatch, RequestBoundary (absent/valid/malformed), HookModelResponse, BeforeModelEffect, AfterModelEffect, HookStop and typed HookError (including model-not-allowed and tool-set-widened). ModelRequestView includes the selected ModelRef. ModelRequest gains typed ModelToolChoice; ModelParameters gains topP, responseJsonSchema and reasoning.includeInOutput, while settings.systemInstruction maps to request-local instructions. Interceptors.deadlineMs is a single-hook default, not a configured event's batch cutoff; configured hook deadlines remain individual and the turn deadline bounds the event.
 
 ModelResponseFrame carries one exact source response projection, not part IDs reconstructed from deltas. HookResponsePart contains a TranscriptPart, append/replace accumulation, optional stream ID/status and versioned JSON hookFields for remaining hook-visible block fields. Hook-only signatures/encrypted fields/metadata never authorize replay; separately validated D14 envelopes do. Preserve source snapshots A, AB, completed AB and their fields while presentation appends only A, B, then no text. Fold transformed frames once, replacing same-stream thinking at its first position; provider deltas are buffered presentation input, not a second history fold. Add part IDs to provisional text/thinking events and model.part.replaced for non-prefix snapshot revisions. An empty hook replacement removes only that frame's contribution, not prior accepted snapshots. Expand attempt/response/accounting events with source provider/hook and producing-hook provenance. Bind accepted calls to their attempt's final effective tool subset through dispatch and edits. Add model-attempt and hook-change journal records with audit blobs, effective-versus-superseded outcomes and invalidated replay IDs; every producer survives final aggregation, including on stop/block.
 
-PolicyDocument gains approvalMode, independent RestrictionRule authority and paired sourceStacks; PolicyRule gains priority/order/provenance and allowRedirection; PolicyMatch gains sourceTool, modes and unless; ArgMatcher gains serializedArgs: PolicyRegex. Add ApprovalMode, PolicyRegex with required PolicyRegexInput path/input evidence, PolicyProvenance, RestrictionRule and PolicySourceStack. Export pure normalizePolicyRegex(input: PolicyRegexInput): PolicyRegex and derivePolicySourceStack(id: string, preferences: readonly PolicyLayer[]): PolicySourceStack; definition/command validators verify pairs against that derivation. Neither helper returns permission outcomes. PreparedShell gains exact raw command, whole-command redirection and policySplit text/facts separate from parsed argv/failure. Add required ToolDescriptor.policyIdentity: { readonly name: string; readonly server?: string }; validate a closed shape with a nonempty name and optional string server when descriptors are pinned. Core checks nonempty server prefixes before policy/dispatch; absent or empty server retains the current no-server-check behavior. Source identity is never reconstructed from qualified/versioned ToolId. Update set-preferences with atomic independently editable layers/approvalMode, set-authority with independent restrictions only, add atomic set-source-stacks for paired source-owned copies, and give Grant stable order. Add ImportNotice, imported-history and StoreError import-required. Compile plain-data patterns with native RegExp during definition validation, retaining existing flavor, flags, source validation and subject semantics; instances remain private, never definition data.
+PolicyDocument gains approvalMode, independent RestrictionRule authority and paired sourceStacks; PolicyRule gains priority/order/provenance and allowRedirection; PolicyMatch gains sourceTool, modes and unless; ArgMatcher gains serializedArgs: PolicyRegex. Add ApprovalMode, PolicyRegex carrying effective source/flags plus opaque provenance (sourceId, ruleIndex, field), PolicyProvenance, RestrictionRule and PolicySourceStack. Host translation evidence is not a core type. Export pure derivePolicySourceStack(id: string, preferences: readonly PolicyLayer[]): PolicySourceStack; definition/command validators verify pairs against that derivation. Neither helper returns permission outcomes. Definition validation compiles effective patterns and rejects invalid syntax/flags; staged loader validation is host-side (P16). PreparedShell gains exact raw command, whole-command redirection and policySplit text/facts separate from parsed argv/failure. Add required ToolDescriptor.policyIdentity: { readonly name: string; readonly server?: string }; validate a closed shape with a nonempty name and optional string server when descriptors are pinned. Core checks nonempty server prefixes before policy/dispatch; absent or empty server retains the current no-server-check behavior. Source identity is never reconstructed from qualified/versioned ToolId. Update set-preferences with atomic independently editable layers/approvalMode, set-authority with independent restrictions only, add atomic set-source-stacks for paired source-owned copies, and give Grant stable order. Add ImportNotice, imported-history and StoreError import-required. Compile plain-data patterns with native RegExp during definition validation, retaining existing flavor, flags, source validation and subject semantics; instances remain private, never definition data.
 
 ### Tests first
 
 D20 contract fixtures precede implementation: request-only message rewrite with valid/absent/malformed boundary; model override and typed disallowed-model error that cannot trigger provider fallback; subset tool IDs and typed widening error; all toolChoice modes/allowlists; synthetic response with source hook, zero complete measured counters and no replay; per-frame replacement plus original audit reference and removed replay IDs. Positive/negative fixtures distinguish hook-declared usage from measured accounting and preserve known-zero versus unreported usage and finish/raw-stop metadata. Round-trip exact A, AB, completed AB source projections with identical-text completion, late signature/replay, stream ID/status and hidden/encrypted/provider fields; reject using hookFields as replay. Express replacement/removal of any one frame and non-prefix provisional part replacement without duplicate deltas. Add projection/index mapping for text, thinking, media and tool blocks.
 
-Envelope fixtures carry mutation plus informational systemMessage, superseded producers, mutation plus final stop/block and process-error output with denial; final-field provenance and audit order remain distinct. Represent contents-then-settings whole-object replacement and response replacement with omitted optional fields without pretending audit entries are effective patches. Contract fixtures retain the attempt's request subset for provider/synthetic/replacement calls and argument edits. Deadline fixtures distinguish individual no-output timeout, failed process with output, typed invariant failure and turn cancellation. Empty synthetic translation fixtures include effective reason, undefined and explicit empty helper reason, independent systemMessage and optional response metadata; direct stop/block combinations retain their existing content behavior, distinct from enforced streamed controls. Resolve effective.control from the aggregate for the caller path, preserving simultaneous stop/block until that translation; retain ignored direct flags in audit. These are schema/fake-port fixtures; P03/P07/P17 own runtime behavior.
+Envelope fixtures carry mutation plus informational systemMessage, superseded producers, mutation plus final stop/block and process-error output with denial; final-field provenance and audit order remain distinct. Represent contents-then-settings whole-object replacement and response replacement with omitted optional fields without pretending audit entries are effective patches. Contract fixtures retain the attempt's request subset for provider/synthetic/replacement calls and argument edits. Deadline fixtures distinguish individual no-output timeout, failed process with output, typed invariant failure and turn cancellation. Empty synthetic translation fixtures include effective reason, undefined and explicit empty helper reason, independent systemMessage and optional response metadata; direct-path control resolution is host-kit (P11) and P01a fixtures cover only the streamed resolution plus audit retention of ignored direct flags passed through by host-kit. These are schema/fake-port fixtures; P03/P07/P17 own runtime behavior.
 
 1. Round-trip every added plain-data form and reject RegExp instances/callbacks, malformed predicates, nonfinite priorities and authority allow. Preserve literal source names and inactive mode filters.
-2. Native compilation rejects invalid syntax, duplicate/unknown flags and u+v with rule/field provenance before effects, including inactive and unless patterns. Exercise every path in the Regex decision validation table, its 1,024/1,025 checks and adjacent-quantifier heuristic at the specified stage. A 1,024-unit commandRegex passes directory validation but fails its 1,035-unit single-file wrapper check; 513 forward slashes pass authored validation and single-file loading but fail directory native-source validation at 1,026 units. Test prefix expansion boundaries, no new cap on direct/utils-prefix paths, malformed path evidence and effective source/flags mismatch.
+2. Native compilation rejects invalid syntax, duplicate/unknown flags and u+v with rule/field provenance before effects, including inactive and unless patterns. Core fixtures cover effective source/flags, the effective-source cap and provenance only; staged loader validation, path-specific stage boundaries and the 1,035/1,026-unit probes are host translation tests in P16, not core tests. Test prefix expansion boundaries only as host-supplied effective patterns, and effective source/flags mismatch against the supplied provenance.
 3. Replace pre-D19 policy and shell fixtures in the same PR. Negative type fixtures reject the superseded shapes; positive fixtures exercise mode changes, shell facts and remembered-grant ordering without starting a runtime.
 4. Imported-history round-trips without live capabilities or restored grants. Store errors retain import-required guidance. Existing replay, accounting, recovery and boundary assertions remain unchanged in strength.
 5. Update all fake descriptors and positive/negative type fixtures for required policyIdentity. Pure descriptor validation and negative type fixtures reject missing identity, missing/empty name and non-string server; original names, literal stars and exact-or-prefix forms round-trip. No dispatch implementation is required in P01a. P05b owns real prepared-call matching/server-mismatch tests; P12/P13 populate trusted adapter identities.
@@ -109,7 +109,7 @@ Replace superseded policy/shell fixture shapes; retain their behavioral assertio
 
 ### Risks
 
-Retrofitting D19 into the completed P01 would misstate delivery and leave schema/type drift. Change types, validators and fixtures together. Preserve source-path validation differences, including the single-file generated-pattern check and directory native-source check; a universal authored or effective cap changes accepted inputs.
+Retrofitting D19 into the completed P01 would misstate delivery and leave schema/type drift. Change types, validators and fixtures together. Source-path validation differences are preserved by host translation (P16), not by core; a universal authored or effective cap in host translation changes accepted inputs.
 
 ### Verification and boundary retirement
 
@@ -123,7 +123,7 @@ One short-lived PR from current main. Write failing behavior and integration tes
 
 ## P02: Implement synchronous mailbox admission and command timing
 
-**Plan:** PLAN-20261112-AGENT-API.P02. **Dependencies:** P01a. **Magnitude:** 1,300-2,000 LoC added/changed, including tests. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P02. **Dependencies:** P01a. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
 
 ### Scope
 
@@ -139,7 +139,7 @@ BusyError, ClosedError, NotRunningError, CommandResult and the submit/steer/canc
 
 ### Tests first
 
-Use the real mailbox/reducer only, driving explicit policy/boundary/turn-end application points without a loop, evaluator or DecisionPort. D19 set-preferences installs independently editable layers and approvalMode in one immutable snapshot/revision. set-source-stacks installs both validated source-owned copies and removals together, preserving independent authority/preferences/mode; invalid updates leave the snapshot unchanged. Assert snapshots and CommandResult ordering at idle, the policy point, turn end without a policy point, cancel settlement and close rejection. Do not require waiting-decision or compound evaluation behavior here: P05b owns those integration tests after P03/P05a exist.
+Use the real mailbox/reducer only, driving explicit policy/boundary/turn-end application points without a loop, evaluator or DecisionPort. D19 set-preferences installs independently editable layers and approvalMode in one immutable snapshot/revision. set-source-stacks installs both validated source-owned copies and removals together, preserving independent authority/preferences/mode; invalid updates leave the snapshot unchanged. Assert snapshots and CommandResult ordering at idle, the policy point, turn end without a policy point, cancel settlement and close rejection. Policy commands queued for the same policy application point (set-authority, set-source-stacks, set-preferences) are collected and applied as a single revision before pending decisions are re-evaluated; no pending decision observes an intermediate revision from a partial batch. Fixture: queue a trust withdrawal plus a mode reset in the same tick, assert one revision and one re-evaluation. Do not require waiting-decision or compound evaluation behavior here: P05b owns those integration tests after P03/P05a exist.
 
 S16.2 competing commands: two same-tick submits reserve only one turn; ClosedError precedes BusyError; steer idle fails; cancel idle is a no-op. Policy, boundary and turn-end commands apply at distinct points. Rewind/clear reject while running. A blocked external operation cannot prevent cancel/close admission. Queued commands settle on close; no promise remains orphaned.
 
@@ -169,7 +169,7 @@ One short-lived PR from current main. Implement the numbered pseudocode range ab
 
 ## P03: Run model attempts, context management and budgets in agent-core
 
-**Plan:** PLAN-20261112-AGENT-API.P03. **Dependencies:** P02. **Magnitude:** 3,700-5,700 LoC added/changed, including tests. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P03. **Dependencies:** P02. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
 
 ### Scope
 
@@ -202,7 +202,7 @@ createAgent(definition, host, start?, signal), ModelSelection, ModelClient, Mode
 7. Pin two policy-allowed tools A/B but expose only A in the final request. Provider output, synthetic output and AfterModel replacement each try B: B is filtered before commitment with audit/diagnostic evidence, no visible call or transcript result, no proposed/started/finished tool event and no execution. P04/P05b complete real scheduler checks, including argument edits and approval waits retaining this attempt subset. Separately test pinned stream emitter, unpinned emitter and direct-path exclusion.
 8. Supply effective settings-only output plus audit of earlier contents mutation; only original contents and final settings reach the model. Preserve mutation plus informational messages and mutation followed by stop/block in durable P07 audit without applying superseded edits or edits rejected by that path's existing controls; ignored direct stop/block flags do not reject otherwise effective edits. P17 proves actual aggregation, configured ordering, sequential BeforeModel propagation and unchanged sequential AfterModel inputs.
 9. Fake-clock tests combine a completed denial or replacement with a timed-out sibling; keep the completed result and all audits. Sequential timeout proceeds to the next hook while active. Failed process output containing exit-2 denial remains effective, including empty stderr's default reason. Distinguish optional-field no-op, spawn failure and typed D20 invariant failure. Turn abort/deadline joins siblings, forbids dispatch and successful continuation, and persists completed audit under finalization.
-10. Direct and streamed control fixtures preserve their separate current outcomes, with P17 old/new parity. Direct BeforeModel stop alone still dispatches with any applied contents; stop plus synthetic returns synthetic output without dispatch or AfterModel; block/deny, including stop plus block, instead returns reason text. Direct AfterModel stop, block/deny or both return the original response or request-tool-filtered replacement, without suppressing otherwise eligible calls. Streamed controls retain stop before block, prevent controlled content/tool effects and BeforeModel dispatch, and retain AfterModel measured usage. All accepted calls still obey D20 subset and policy limits. Allowed empty synthetic output uses effective reason; helper-only undefined uses 'Execution blocked' and explicit empty remains empty. Preserve metadata and informational messages without treating them as model content.
+10. Streamed control fixtures preserve their current outcomes, with P17 old/new parity. Streamed controls retain stop before block, prevent controlled content/tool effects and BeforeModel dispatch, and retain AfterModel measured usage. All accepted calls still obey D20 subset and policy limits. Allowed empty synthetic output uses effective reason; helper-only undefined uses 'Execution blocked' and explicit empty remains empty. Preserve metadata and informational messages without treating them as model content. Direct-path control fixtures are P11 host-kit obligations, not core fixtures.
 11. Combine D16 repaired retries with a different allowed BeforeModel model/message patch on each attempt. Rebuild from real history, revalidate selection and reconstruction scope, preserve repairs only within that scope and never carry earlier patches or admit an extra generation.
 
 Text/thinking remain provisional until finish; partial failing attempt is discarded before retry/fallback and its tool fragments never dispatch. Retry-after and abortable backoff; unsupported fallback modality/context skips that candidate; missing price with cost budget fails creation. Compaction occurs only at preparation and is charged; next-turn context expires, until-replaced context replaces by ID, untrusted context stays data. Timeout aborts without waiting for a boundary. S9.4 final text plus queued steer causes another step. All retries, compaction and reasoning count toward reservations; overshoot is reported.
@@ -241,7 +241,7 @@ One short-lived PR from current main. Implement the numbered pseudocode range ab
 
 ## P04: Schedule prepared tools with pinned catalogs and bounded output
 
-**Plan:** PLAN-20261112-AGENT-API.P04. **Dependencies:** P03. **Magnitude:** 1,800-2,800 LoC added/changed, including tests. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P04. **Dependencies:** P03. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
 
 ### Scope
 
@@ -285,7 +285,7 @@ One short-lived PR from current main. Implement the numbered pseudocode range ab
 
 ## P05a: Implement policy matching and evaluation with parity on every form
 
-**Plan:** PLAN-20261112-AGENT-API.P05a. **Dependencies:** P04; P01a amended contracts and native compiler. **Magnitude:** 2,800-4,300 LoC authored additions/changes, including tests, plus 4,600-6,000 LoC mechanical relocation counted separately. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P05a. **Dependencies:** P01a amended contracts and native compiler. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
 
 ### Scope
 
@@ -299,11 +299,11 @@ Keep this slice independently green as a pure evaluator exercised through packag
 
 **Move pure behavior into new core modules:** packages/policy/src/destructive-commands.ts, destructive-credentials.ts and destructive-forkbomb.ts with their regression cases; move stable-stringify.ts and the shell splitting/redirection helpers too, exposing a narrow pure shell-facts helper usable by host preparation but no permission evaluator; update the old policy engine to import the one shared pure classifier through an explicit agent-core safety export, not a re-export shim. **Read:** packages/policy/src/types.ts, toml-loader.ts, utils.ts and utils/shell-utils.ts. Add packages/agent-core/src/shell-policy.test.ts; document the narrow pure safety export in public-surface checks.
 
-**Relocation evidence:** the five existing source files total 2,601 lines (1,098 destructive commands, 309 credentials, 852 fork-bomb, 183 stable stringify, 159 shell helpers). The four destructive suites total 1,982 lines: destructive-commands.test.ts (871), destructive-commands.redirect-forkbomb.test.ts (682), destructive-commands.dd-of-credential.test.ts (54), destructive-disabled-list.test.ts (375). Move all four without reducing their assertions. The measured baseline is 4,583 relocated lines at e3c1782b96d0a968f12a09401c04671cc29cacb9; budget 4,600-6,000 for this and additional helper fixture moves found at preflight. Count relocated content once, not as both deletion and addition. Import edits, test-port changes, the new evaluator and new behavior tests belong to the separate 2,800-4,300 authored range. P05a's combined magnitude is 7,400-10,300 LoC; it does not consume P26's relocation budget.
+**Relocation evidence:** the five existing source files total 2,601 lines (1,098 destructive commands, 309 credentials, 852 fork-bomb, 183 stable stringify, 159 shell helpers). The four destructive suites total 1,982 lines: destructive-commands.test.ts (871), destructive-commands.redirect-forkbomb.test.ts (682), destructive-commands.dd-of-credential.test.ts (54), destructive-disabled-list.test.ts (375). Move all four without reducing their assertions. The measured baseline is 4,583 relocated lines at e3c1782b96d0a968f12a09401c04671cc29cacb9. Additional helper fixture moves found at preflight are recorded in the PR. Count relocated content once, not as both deletion and addition. Import edits, test-port changes, the new evaluator and new behavior tests are counted separately from relocated content. P05a does not consume P26's relocation work.
 
 ### Public contract
 
-Consume the P01a PolicyDocument, PolicyLayer, PolicyRule, PolicyMatch, ArgMatcher, RestrictionRule, PolicySourceStack and PreparedShell contracts. The package-private evaluator accepts prepared facts and one immutable policy revision/mode, returning allow/ask/deny with matched provenance and shell traversal facts. No human prompt or tool effect occurs here. Invalid definitions fail validation before evaluation.
+Consume the P01a PolicyDocument, PolicyLayer, PolicyRule, PolicyMatch, ArgMatcher, RestrictionRule, PolicySourceStack and PreparedShell contracts. "Authority" means independent organization/trust restrictions owned by set-authority; admin/user/default rules live in sourceStacks and are preferences, not authority. The package-private evaluator accepts prepared facts and one immutable policy revision/mode, returning allow/ask/deny with matched provenance and shell traversal facts. No human prompt or tool effect occurs here. Invalid definitions fail validation before evaluation.
 
 ### Tests first
 
@@ -315,7 +315,7 @@ Tests assert real evaluator outcomes for every form; all denied/error fixtures p
 4. Compound/pipeline/background commands with mixed allow/ask/deny; whole-call matches versus no match; fallback ask retained despite all-allow segments; unchanged dir_path; quoted separators; empty split and unmatched quotes with the actual lightweight splitter. Assert Q5's whole-call ask short circuit separately from post-approval dispatch safety.
 5. Redirection omitted/false/true on competing winning rules, non-inheritance of an outer exemption, quotes versus real redirects, pipes not redirects, simple fallback allow exemption and explicit camel-case versus loaded YOLO behavior. Destructive inputs always evaluate to deny under YOLO, simulated remembered approvals and allowRedirection true; P05b proves dispatch is prevented. Never execute classifier fixture commands.
 6. Native regex syntax/flags, lookahead/lookbehind, backreferences, Unicode classes/sets and repeated g/y matching with reset lastIndex. Use benign source/subject fixtures and compare existing engine outcomes; preserve each loader's flags and subject transforms.
-7. Reuse P01a's complete path-specific validation table and boundary fixtures, including single-file generated-pattern checks and the directory native-source check, inactive/exception patterns and provenance. No invalid pattern selects a later permissive rule. Test paths with no length/heuristic check without inventing a cap.
+7. Host translation (P16) owns the path-specific validation table and boundary fixtures; P05a consumes effective PolicyRegex values and tests syntax/flags, inactive/exception patterns and provenance only. No invalid pattern selects a later permissive rule. Do not invent a cap on effective patterns beyond the core effective-source check.
 
 Realpath/new parsed argv matchers retain bypass tests for text prefixes, missing args and segment boundaries. Missing trusted shell facts fail fast. File loading is P16's responsibility, never a second evaluator.
 
@@ -345,13 +345,13 @@ One short-lived PR from current main. Write failing behavior and integration tes
 
 ## P05b: Integrate typed decisions, grants and headless behavior
 
-**Plan:** PLAN-20261112-AGENT-API.P05b. **Dependencies:** P05a; Q4/Q5 Option A is recorded above. **Magnitude:** 2,300-3,600 LoC added/changed, including tests. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P05b. **Dependencies:** P05a; Q4/Q5 Option A is recorded above. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
 
 ### Scope
 
-Wire P05a's sole evaluator into the prepared-tool loop. Implement decision lifecycle, typed replies, edited/stale approval, grant ranking/expiration/revalidation, plan mode and built-in ask_user/propose_plan. Add constrained interceptor execution at policy-sensitive points; host hook translation comes later. No compatibility path or executor-side evaluator.
+Wire P05a's sole evaluator into the prepared-tool loop. "Authority" means independent organization/trust restrictions owned by set-authority; admin/user/default rules live in sourceStacks and are preferences, not authority. Implement decision lifecycle, typed replies, edited/stale approval, grant ranking/expiration/revalidation, plan mode and built-in ask_user/propose_plan. Add constrained interceptor execution at policy-sensitive points; host hook translation comes later. No compatibility path or executor-side evaluator.
 
-Complete policy command timing with P02: set-preferences changes independently editable layers and approvalMode atomically; set-source-stacks replaces paired restrictions/ranked source copies and removals in one revision while preserving independent authority. Only after installation may pending decisions and grants be re-evaluated against that revision before dispatch. Implement Q5 Option A: preserve the initial whole-command ask, then evaluate every segment after approval and before dispatch under one mode/revision. Any deny blocks the entire prepared call. Approval satisfies only asks for that prepared compound call. An edit, re-preparation, mode or revision change invalidates the approval; re-evaluate and ask again when needed.
+Complete policy command timing with P02: set-preferences changes independently editable layers and approvalMode atomically; set-source-stacks replaces paired restrictions/ranked source copies and removals in one revision while preserving independent authority. Only after installation may pending decisions and grants be re-evaluated against that revision before dispatch. Policy commands queued for the same policy application point (set-authority, set-source-stacks, set-preferences) are collected and applied as a single revision before pending decisions are re-evaluated; no pending decision observes an intermediate revision from a partial batch. Implement Q5 Option A: preserve the initial whole-command ask, then evaluate every segment after approval and before dispatch under one mode/revision. Any deny blocks the entire prepared call. Approval satisfies only asks for that prepared compound call. An edit, re-preparation, mode or revision change invalidates the approval; re-evaluate and ask again when needed.
 
 ### Packages and files
 
@@ -367,7 +367,7 @@ Grant, GrantScope, DecisionRequest, Resolution, ToolApproval, PlanApproval and D
 
 1. Complete S9.1-S9.3, S16.1 authority against grants and S16.4 stale previews through the real loop. Denied calls never execute; approval produces ordered audit events and actual settled results.
 2. Edited approval re-prepares and rechecks without an approval loop. Stale execute requires a fresh ask. Exact/prefix grants cover the prepared call and every allowed segment, expire by turn/session and rank at 2.95 without bypassing higher restrictions.
-3. Through the real mailbox/loop/evaluator, test authority and approval-mode changes in both directions while decisions wait and between compound evaluations. Recheck stale approvals/grants, use one revision across segments and re-evaluate before dispatch after any revision change. Include turn-end application without another evaluation, cancel settlement, close rejection and already dispatched effects settling unchanged. Move an admin exception from operation A to B while an independent ask keeps calls pending, then remove its source rule/group. Assert exactly the complete old or complete new outcome, never a hybrid evaluation or irreversible decision settlement. An invalid replacement changes neither revision nor pending requests; independent authority still applies.
+3. Through the real mailbox/loop/evaluator, test authority and approval-mode changes in both directions while decisions wait and between compound evaluations. Recheck stale approvals/grants, use one revision across segments and re-evaluate before dispatch after any revision change. Include turn-end application without another evaluation, cancel settlement, close rejection and already dispatched effects settling unchanged. Move an admin exception from operation A to B while an independent ask keeps calls pending, then remove its source rule/group. Assert exactly the complete old or complete new outcome, never a hybrid evaluation or irreversible decision settlement. An invalid replacement changes neither revision nor pending requests; independent authority still applies. Queue a trust withdrawal plus a mode reset in the same tick and assert one revision and one re-evaluation.
 4. Headless human tools are absent and denied at dispatch; plan mode rejects headless. Exercise onAsk deny/fail/explicit approve through a real DecisionPort adapter fixture, comparing completed denial with today's nonInteractive behavior rather than confusing ask with denial.
 5. Interceptor timeout reports continue as specified; patches revalidate and redaction preserves raw audit data when the store supports blobs. Credential prompts stay outside tool decisions.
 6. Q4 Option A: raw priority-4 allow cannot bypass priority-3 independent deny/ask, even with a remembered grant or YOLO; diagnostics retain both rules' provenance. Assert the changed contract separately from old-engine equality.
@@ -404,7 +404,7 @@ One short-lived PR from current main. Write failing behavior and integration tes
 
 ## P06: Publish ordered events, atomic snapshots and replay cursors
 
-**Plan:** PLAN-20261112-AGENT-API.P06. **Dependencies:** P05b. **Magnitude:** 1,000-1,600 LoC added/changed, including tests. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P06. **Dependencies:** P05b. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
 
 ### Scope
 
@@ -450,7 +450,7 @@ One short-lived PR from current main. Implement the numbered pseudocode range ab
 
 ## P07: Journal turns and recover without repeating uncertain effects
 
-**Plan:** PLAN-20261112-AGENT-API.P07. **Dependencies:** P06. **Magnitude:** 2,600-4,100 LoC added/changed, including tests. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P07. **Dependencies:** P06. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
 
 ### Scope
 
@@ -508,7 +508,7 @@ One short-lived PR from current main. Implement the numbered pseudocode range ab
 
 ## P08: Run turn-owned subagents with intersected policy and budgets
 
-**Plan:** PLAN-20261112-AGENT-API.P08. **Dependencies:** P07. **Magnitude:** 1,400-2,200 LoC added/changed, including tests. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P08. **Dependencies:** P07. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
 
 ### Scope
 
@@ -552,7 +552,7 @@ One short-lived PR from current main. Implement the numbered pseudocode range ab
 
 ## P09: Finalize shutdown and complete the executable core scenarios
 
-**Plan:** PLAN-20261112-AGENT-API.P09. **Dependencies:** P08. **Magnitude:** 900-1,500 LoC added/changed, including tests. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P09. **Dependencies:** P08. **Requirements:** REQ-CORE, REQ-VERIFY; preserve REQ-PORTS and REQ-DELETE.
 
 ### Scope
 
@@ -596,11 +596,11 @@ One short-lived PR from current main. Implement the numbered pseudocode range ab
 
 ## P10: Probe adapter feasibility before building host-kit
 
-**Plan:** PLAN-20261112-AGENT-API.P10. **Dependencies:** P09. **Magnitude:** 1,100-1,800 LoC added/changed, including tests. **Requirements:** REQ-PORTS, REQ-VERIFY; preserve REQ-CORE and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P10. **Dependencies:** P01a. **Requirements:** REQ-PORTS, REQ-VERIFY; preserve REQ-CORE and REQ-DELETE.
 
 ### Scope
 
-This is the first host-kit slice and an executable go/no-go gate. Establish the package and reusable port-conformance harness, then test the exact dependency cuts in the feasibility census. No host switch and no whole-session facade. Record retained versus replaced behavior and measured allocation/abort limits.
+This is the first host-kit slice and an executable go/no-go gate. It runs on the P01/P01a contracts only; it does not depend on the completed core slices. Establish the package and reusable port-conformance harness, then test the exact dependency cuts in the feasibility census. No host switch and no whole-session facade. Record retained versus replaced behavior and measured allocation/abort limits.
 
 ### Packages and files
 
@@ -622,7 +622,7 @@ Conformance sequence: an initial 400 image-dimension error, a retryable transpor
 
 ### Exit criteria
 
-Written feasibility evidence for all four subsystems, no Config or session owner crosses core, and no hidden retry/decision engine in ports. If most of any subsystem must be replaced, stop adapter implementation and report the Rust trigger with evidence; do not introduce a compatibility layer. Otherwise keep the conformance harness and move proven cuts into P11-P14.
+Written feasibility evidence for all four subsystems, from P01/P01a contracts only, no Config or session owner crosses core, and no hidden retry/decision engine in ports. If most of any subsystem must be replaced, stop adapter implementation and report the Rust trigger with evidence; do not introduce a compatibility layer. Otherwise keep the conformance harness and move proven cuts into P11-P14.
 
 The extraction report includes all internal recovery branches and SDK/transport failover from the census, not just removal of RetryOrchestrator. A single hidden resend or lost replay/failed usage blocks P11. Separate measured HTTP/WebSocket generation sends from credential refresh/handshake traffic.
 
@@ -648,7 +648,7 @@ One short-lived PR from current main. Write failing integration/conformance test
 
 ## P11: Adapt provider attempts and authentication to ModelPort
 
-**Plan:** PLAN-20261112-AGENT-API.P11. **Dependencies:** P10 passed. **Magnitude:** 3,200-5,200 LoC added/changed, including tests. **Requirements:** REQ-PORTS, REQ-VERIFY; preserve REQ-CORE and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P11. **Dependencies:** P10 passed. **Requirements:** REQ-PORTS, REQ-VERIFY; preserve REQ-CORE and REQ-DELETE.
 
 ### Scope
 
@@ -657,6 +657,8 @@ D20 preserves exact source response-frame projections for AfterModel, including 
 Implement explicit per-model clients over existing provider transports/auth. Separate configuration/selection from provider construction, remove Config/SessionSettingsOwner requirements at the census seams, and give the core one model attempt at a time. Shared fixes apply to both old and new callers while both exist.
 
 Complete the single-dispatch cuts in the Provider-internal recovery census; all provider-specific reconstruction is pure data from core history plus scoped ModelRecovery. Preserve existing legacy recovery behavior by shared primitive extraction, not by routing new calls through legacy orchestration.
+
+P11 owns direct-path hook parity for utility generation; agent-core owns only streamed control semantics.
 
 ### Packages and files
 
@@ -669,6 +671,8 @@ Complete the single-dispatch cuts in the Provider-internal recovery census; all 
 providerAdapters(explicitProviderInputs): ModelPort; host-owned provider catalog/auth and utility generation operations with explicit arguments. ModelClient.info/stream/countTokens/price and typed ModelError are the only conversation-facing capability.
 
 ### Tests first
+
+Direct-path hook parity (host-kit ownership): utility generation (generate/generateJson over ModelPort) preserves DirectMessageProcessor BeforeModel/AfterModel control semantics (block/deny first, then synthetic, then request changes; stop ignored; AfterModel flags do not suppress content or tool calls), with old/new parity fixtures against the old direct processor, using continue:false for stop and both 'block' and 'deny'. This is parity, not an approved behavior change.
 
 D20 controlled-provider fixtures preserve exact streamed source projections and direct-response framing with terminal finish/raw-stop metadata, without duplicated text or usage. For A, AB, completed AB from the same thinking stream, assert exact status/signature/hidden/encrypted/provider fields and completion with no new presentation text. Deliver replay only at completion, replace or remove each frame via P03, and assert exact hook input, visible output and final committed history with no invalidated replay revival. Hook-only fields cannot supply native replay. Request toolChoice auto/required/none and narrowed allowed IDs reach provider mapping, including explicit empty tools; a provider ignoring that subset cannot get an excluded call committed or executed. Preserve topP/schema/reasoning settings and required system prompts. R9 runs the same chunks through the P17 hook adapter.
 
@@ -706,7 +710,7 @@ One short-lived PR from current main. Write failing integration/conformance test
 
 ## P12: Adapt builtin tools with effect-free preparation and resource locks
 
-**Plan:** PLAN-20261112-AGENT-API.P12. **Dependencies:** P11. **Magnitude:** 2,700-4,300 LoC added/changed, including tests. **Requirements:** REQ-PORTS, REQ-VERIFY; preserve REQ-CORE and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P12. **Dependencies:** P11. **Requirements:** REQ-PORTS, REQ-VERIFY; preserve REQ-CORE and REQ-DELETE.
 
 ### Scope
 
@@ -760,7 +764,7 @@ One short-lived PR from current main. Write failing integration/conformance test
 
 ## P13: Adapt MCP discovery, execution, revocation and content
 
-**Plan:** PLAN-20261112-AGENT-API.P13. **Dependencies:** P12. **Magnitude:** 1,500-2,500 LoC added/changed, including tests. **Requirements:** REQ-PORTS, REQ-VERIFY; preserve REQ-CORE and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P13. **Dependencies:** P12. **Requirements:** REQ-PORTS, REQ-VERIFY; preserve REQ-CORE and REQ-DELETE.
 
 ### Scope
 
@@ -806,7 +810,7 @@ One short-lived PR from current main. Write failing integration/conformance test
 
 ## P14: Implement durable SessionStore and explicit offline conversation import
 
-**Plan:** PLAN-20261112-AGENT-API.P14. **Dependencies:** P13. **Magnitude:** 3,600-5,800 LoC added/changed, including tests. **Requirements:** REQ-PORTS, REQ-VERIFY; preserve REQ-CORE and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P14. **Dependencies:** P13. **Requirements:** REQ-PORTS, REQ-VERIFY; preserve REQ-CORE and REQ-DELETE.
 
 ### Scope
 
@@ -876,7 +880,7 @@ One short-lived PR from current main. Write failing integration/conformance test
 
 ## P15: Route diagnostics through one host-owned sink
 
-**Plan:** PLAN-20261112-AGENT-API.P15. **Dependencies:** P14. **Magnitude:** 700-1,200 LoC added/changed, including tests. **Requirements:** REQ-PORTS, REQ-VERIFY; preserve REQ-CORE and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P15. **Dependencies:** P11. **Requirements:** REQ-PORTS, REQ-VERIFY; preserve REQ-CORE and REQ-DELETE.
 
 ### Scope
 
@@ -920,7 +924,7 @@ One short-lived PR from current main. Write failing integration/conformance test
 
 ## P16: Load host sources and build closed AgentDefinition values
 
-**Plan:** PLAN-20261112-AGENT-API.P16. **Dependencies:** P15; approved Q4/Q5 Option A fixtures from P05a/P05b. **Magnitude:** 4,200-6,700 LoC added/changed, including tests. **Requirements:** REQ-PORTS, REQ-VERIFY; preserve REQ-CORE and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P16. **Dependencies:** P15; approved Q4/Q5 Option A fixtures from P05a/P05b. **Requirements:** REQ-PORTS, REQ-VERIFY; preserve REQ-CORE and REQ-DELETE.
 
 ### Scope
 
@@ -928,13 +932,13 @@ Identify Q4-affected raw-policy inputs at construction, addRule, replaceRules an
 
 Move shared settings/profile/argv/environment/trust resolution into host-kit, preserving observed precedence and profile/auth semantics. Separate pure definition building from source I/O and adapter acquisition. Include narrow host profile/session/catalog/IDE utility APIs needed by all four hosts; no new service locator.
 
-Implement every row of the Policy source translation matrix, retaining exact source-path transformations, provenance, priorities, authority-owned exceptions and all mode filters. No regex or exemption form is rejected merely because of its kind. Translate getMaxSessionTurns into host-only HostAdmissionLimits, never maxStepsPerTurn; carry todo enablement into host continuation inputs.
+Implement every row of the Policy source translation matrix, retaining exact source-path transformations, provenance, priorities, authority-owned exceptions and all mode filters. Host-kit runs each loader's staged validation (authored text, wrapper generation, native .source re-check, dot-star rewrite) before emitting effective PolicyRegex values; P16 owns the 1,035/1,026-unit boundary tests. No regex or exemption form is rejected merely because of its kind. Translate getMaxSessionTurns into host-only HostAdmissionLimits, never maxStepsPerTurn; carry todo enablement into host continuation inputs.
 
 ### Packages and files
 
 **New:** packages/host-kit/src/sources/load-host-sources.ts, build-definition.ts, profile-service.ts, source-precedence.test.ts, build-definition.test.ts. **Modify/extract:** packages/cli/src/config/configBuilder.ts, profileBootstrap.ts, settings.ts, cliArgParser.ts; packages/agents/src/api/profile-preflight.ts; packages/settings/src/settings/SettingsService.ts. **Read:** packages/core/src/config/configConstructor.ts, configTypes.ts, configBaseCore.ts and packages/zed-acp/src/zed-session-config.ts. CLI rendering/argv syntax stays at host entry; source resolution is shared.
 
-**New:** packages/host-kit/src/sources/policy-translation.ts, policy-translation.test.ts and host-admission-limits.ts. **Read/extract loader mechanics:** packages/policy/src/toml-loader.ts, types.ts, utils.ts and stable-stringify.ts, plus actual saved approval sources in packages/core/src/policy/policy-owner.ts. Read packages/core/src/policy/config.ts for settings and persistence priority/regex differences. Extract source expansion into plain PolicyRegexInput values. Use P01a's pure normalizePolicyRegex helper to reproduce native-source normalization and exact validation stages, returning effective strings plus input evidence, never RegExp instances. Definition validation repeats those checks. Do not reuse buildArgsPatterns as a host compiler or copy the native-source transform into a second implementation. Do not import PolicyEngine into host-kit production; only the temporary parity test harness may import the old engine.
+**New:** packages/host-kit/src/sources/policy-translation.ts, policy-translation.test.ts and host-admission-limits.ts. **Read/extract loader mechanics:** packages/policy/src/toml-loader.ts, types.ts, utils.ts and stable-stringify.ts, plus actual saved approval sources in packages/core/src/policy/policy-owner.ts. Read packages/core/src/policy/config.ts for settings and persistence priority/regex differences. Host-kit owns staged validation/expansion and emits effective source/flags plus provenance, never RegExp instances. Definition validation checks only the effective source/flags and never re-runs loader stages. Do not reuse buildArgsPatterns as a host compiler or copy the native-source transform into a second implementation. Do not import PolicyEngine into host-kit production; only the temporary parity test harness may import the old engine.
 
 ### Public contract
 
@@ -952,7 +956,7 @@ Write a parity test that feeds the same real shipped and temporary admin/user/de
 
 Run the corpus through real preparation/core for compound mixed matches, fallback/redirection, destructive deny under YOLO and mode changes while a decision is pending, admin exceptions moving from operation A to B under a pending independent ask, and source-rule/group removal. Observe complete policy revisions and decision settlement to prove no hybrid stack is visible. Each test asserts decisions/results and absence of denied effects, not just emitted definitions. Q5 cases assert the old initial ask and the approved post-approval segment check separately. Q4 asserts old allow versus new independent deny/ask, with both provenances in diagnostics. Neither approved change can be silently excluded or counted as a parity pass. Compare raw interactive decisions and then completed headless onAsk-deny decisions separately. P28 retains all corpus fixtures/results while deleting the old executable test oracle.
 
-Invalid syntax, flags, existing source-length violations, bad priorities and malformed files fail with file/rule/field provenance before agent creation, including inactive modes. Include ordinary 1,024/1,025 checks, the 1,024-unit commandRegex accepted by the directory path but rejected at the 1,035-unit single-file wrapper, and 513 slashes accepted by single-file argsPattern but rejected at the 1,026-unit directory native-source check. Cover prefix expansion/heuristic stage differences and input/effective-pattern mismatch too. No partial loading or fallback to ask/allow; valid regex/exemption/authority-mode forms compile. Verify definition-validation errors from P01a/P05a propagate without permissive recovery. Distinguish session-submit ceiling from per-turn steps in built sources.
+Invalid syntax, flags, existing source-length violations, bad priorities and malformed files fail with file/rule/field provenance before agent creation, including inactive modes. Include ordinary 1,024/1,025 checks, the 1,024-unit commandRegex accepted by the directory path but rejected at the 1,035-unit single-file wrapper, and 513 slashes accepted by single-file argsPattern but rejected at the 1,026-unit directory native-source check. Cover prefix expansion/heuristic stage differences and input/effective-pattern mismatch too. P16 owns the 1,035/1,026-unit boundary tests. No partial loading or fallback to ask/allow; valid regex/exemption/authority-mode forms compile. Verify definition-validation errors from P01a/P05a propagate without permissive recovery. Distinguish session-submit ceiling from per-turn steps in built sources.
 
 ### Exit criteria
 
@@ -982,7 +986,7 @@ One short-lived PR from current main. Write failing integration/conformance test
 
 ## P17: Adapt user hooks and built-in continuation without a host model loop
 
-**Plan:** PLAN-20261112-AGENT-API.P17. **Dependencies:** P16; D20 contracts/runtime/journal/framing from P01a/P03/P07/P11. **Magnitude:** 3,600-5,600 LoC added/changed, including tests. **Requirements:** REQ-PORTS, REQ-VERIFY; preserve REQ-CORE and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P17. **Dependencies:** P16; D20 contracts/runtime/journal/framing from P01a/P03/P07/P11. **Requirements:** REQ-PORTS, REQ-VERIFY; preserve REQ-CORE and REQ-DELETE.
 
 ### Scope
 
@@ -1008,19 +1012,19 @@ builtinContinuation(explicitTodoStoreAndOptions): Interceptors plus a tested com
 
 ### Tests first
 
-Build a Bun behavioral harness that runs the existing fixtures through both the old ChatSession/direct/stream paths and the new hookInterceptors plus real agent-core. Reuse input/output scenarios from `packages/agents/src/core/chatSession.issue1749.test.ts`, `hooks-caller-application.test.ts`, `__tests__/boundaryRecovery.test.ts` and `packages/agents/src/compression/__tests__/compression-unsafe-extraction.test.ts`, `streamRequestHelpers.test.ts`, and core `hooks/types.test.ts`, `hookTranslator.test.ts`, `hookAggregator.test.ts` and `hookRunner.test.ts`. Do not copy source-string assertions as evidence of parity. Issue1749 must preserve rewritten response text, unchanged provider text and thinking exclusion; add multi-chunk replacement and replacement tool calls. Retain fixtures after deleting the old oracle in P28.
+Build a Bun behavioral harness that runs the existing fixtures through both the old ChatSession/stream paths and the new hookInterceptors plus real agent-core (P11 owns the direct-path fixtures). Reuse input/output scenarios from `packages/agents/src/core/chatSession.issue1749.test.ts`, `hooks-caller-application.test.ts`, `__tests__/boundaryRecovery.test.ts` and `packages/agents/src/compression/__tests__/compression-unsafe-extraction.test.ts`, `streamRequestHelpers.test.ts`, and core `hooks/types.test.ts`, `hookTranslator.test.ts`, `hookAggregator.test.ts` and `hookRunner.test.ts`. Do not copy source-string assertions as evidence of parity. Issue1749 must preserve rewritten response text, unchanged provider text and thinking exclusion; add multi-chunk replacement and replacement tool calls. Retain fixtures after deleting the old oracle in P28.
 
 Assert exact outgoing request/history/event/journal behavior: one-call message edits, contents-less and empty-array guards, per-hook audit provenance, setting shallow merges, permitted/disallowed model changes, subset-only tools and all toolChoice modes/normalized allowlist intersections. With pinned and policy-allowed tools A/B but only A request-visible, provider, synthetic and replacement outputs each attempt B. Filter excluded calls/results before hook visibility and again after replacement, before publication/commit/scheduling. Assert audit/diagnostic evidence, no active B call/result, no tool lifecycle event or decision prompt, and no execution; retain the originating subset through argument edits and approval waits. Separately test the already-pinned stream emitter exception, unpinned emitter rejection and direct-path exclusion.
 
 AfterModel runs once per source response frame. For A, AB, completed AB from one thinking stream, assert exact wire hook inputs including stream ID/status, late signature and hidden/encrypted/provider fields, visible A then B with no repeated completion text, and one committed AB part. Replace or remove each frame, including non-prefix replacement and metadata-only completion; assert transformed visible snapshots, model.part.replaced when needed, prior snapshot retained for empty replacement, and exact final history. Repeat with one direct-response frame. Replay arriving only on completion cannot revive a previously changed target. Original/replacement content and declared/measured usage stay distinct; hook-only fields cannot restore signatures, encrypted reasoning or entry parent IDs to native replay.
 
-Multi-hook fixtures run in default parallel mode with reversed completion order and in sequential mode. Hook A supplies contents, hook B settings-only llm_request: the final request uses original contents and B settings, while sequential B sees A's contents. AfterModel A replaces content/optional metadata and B replaces content only: B sees the source frame even sequentially, and final optional fields come from that source. Exercise later allow/deny and continue true/false fields, including reversal of earlier controls under current model-event replacement rules, then resolve controls using each caller's existing semantics: streamed stop before block, direct BeforeModel block before synthetic/request changes while ignoring stop, and direct AfterModel response application regardless of stop/block. Mutation plus informational systemMessage and mutation followed by stop/block retain every producer in durable ordered audit without applying superseded edits or edits rejected by that path's existing controls; ignored direct flags do not reject otherwise effective edits. Assert synthetic producer provenance as well as final-field provenance.
+Multi-hook fixtures run in default parallel mode with reversed completion order and in sequential mode. Hook A supplies contents, hook B settings-only llm_request: the final request uses original contents and B settings, while sequential B sees A's contents. AfterModel A replaces content/optional metadata and B replaces content only: B sees the source frame even sequentially, and final optional fields come from that source. Exercise later allow/deny and continue true/false fields, including reversal of earlier controls under current model-event replacement rules, then resolve controls using the streamed semantics: stop before block; the host-kit direct path (P11) resolves its own direct controls before invoking the core path. Mutation plus informational systemMessage and mutation followed by stop/block retain every producer in durable ordered audit without applying superseded edits or edits rejected by that path's existing controls; ignored direct flags passed through by host-kit do not reject otherwise effective edits in the streamed resolution. Assert synthetic producer provenance as well as final-field provenance.
 
 Run all boundary fixtures on both routes: omitted/undefined versus null/false/0/empty string, structural and positional failures with throw/skip, suffix default count, unmodified caller precedence, pre-hook in-place mutation snapshot, append/modify-pending, prepend, duplicate ambiguity, normalized pending-tail mismatch and compression replacing only the declared prefix. Preserve text/tool/thinking/media blocks and the wire-to-core index mapping.
 
-Pin direct controls with old/new parity fixtures against DirectMessageProcessor._handleBeforeModelHook and _fireAfterModelAndApply/_applyAfterModelResult. Use continue: false for stop and both decision: 'block' and 'deny' for blocking. BeforeModel stop without a block or synthetic response still dispatches and applies any nonempty request-content replacement; repeat with contents-less and empty-array no-op changes. Stop plus synthetic returns the synthetic content without provider dispatch or AfterModel invocation. Block/deny alone or combined with stop and synthetic content takes the block branch instead: reason text, finishReason stop and rawStopReason, with no synthetic tools or dispatch. AfterModel stop, block/deny and both together each preserve the original response when no replacement exists, or return the filtered replacement when present, including an empty replacement without restoring provider text. None of those direct AfterModel flags creates a stopped/blocking outcome or suppresses otherwise eligible tool calls. Assert exact returned text/tool blocks and optional metadata, outgoing request and dispatch/AfterModel invocation behavior; P03/P04/P05b integration keeps accepted calls subject to D20 subset, preparation and policy limits and retains original measured provider usage and audit. These three direct controls are parity obligations, not approved behavior changes.
+Direct controls are parity obligations owned by P11: host-kit utility generation preserves DirectMessageProcessor BeforeModel/AfterModel direct-control semantics, with old/new parity fixtures against the old direct processor (continue: false for stop and both decision: 'block' and 'deny' for blocking). P17 does not carry direct-control parity fixtures as core obligations; P17 keeps streamed parity and the aggregation/audit contracts, and cross-references P11 for direct parity. These three direct controls are parity obligations, not approved behavior changes.
 
-Keep separate streamed control parity fixtures combining stop/block with synthetic/replacement tools: final stop precedes block, controlled content/tools do not proceed, BeforeModel prevents provider dispatch, and AfterModel retains original measured usage. Streamed AfterModel block returns reason text rather than replacement tools, preserving the helper fallback 'Execution blocked by AfterModel hook'. Across both paths, preserve stopReason-before-reason, absent/empty selected reason as 'No reason provided', and independent systemMessage/suppressOutput without giving ignored direct flags new control effects. Allowed empty synthetic response becomes effective-reason text; helper-only undefined reason uses 'Execution blocked' and explicit empty helper reason remains empty. Assert optional metadata survives and informative systemMessage is not model content.
+Keep separate streamed control parity fixtures combining stop/block with synthetic/replacement tools: final stop precedes block, controlled content/tools do not proceed, BeforeModel prevents provider dispatch, and AfterModel retains original measured usage. Streamed AfterModel block returns reason text rather than replacement tools, preserving the helper fallback 'Execution blocked by AfterModel hook'. Across the streamed path (direct-path reason handling is P11's parity fixture), preserve stopReason-before-reason, absent/empty selected reason as 'No reason provided', and independent systemMessage/suppressOutput without giving ignored direct flags new control effects. Allowed empty synthetic response becomes effective-reason text; helper-only undefined reason uses 'Execution blocked' and explicit empty helper reason remains empty. Assert optional metadata survives and informative systemMessage is not model content.
 
 Use separate changed-contract tests for the current callers' ignored model/settings/tool-list outputs, missing streaming synthetic substitution, declared required-mode propagation, D20 synthetic zero accounting and D14 replay removal. Do not call those old/new equality passes. Model overrides still use ModelClient.info, reservations and fallback; combine a changing model/message patch with D16 repaired retries to prove no stale patch or cross-scope recovery.
 
@@ -1056,7 +1060,7 @@ One short-lived PR from current main. Write failing integration/conformance test
 
 ## P18: Manage background agents and borrowed host resources explicitly
 
-**Plan:** PLAN-20261112-AGENT-API.P18. **Dependencies:** P17. **Magnitude:** 1,200-2,000 LoC added/changed, including tests. **Requirements:** REQ-PORTS, REQ-VERIFY; preserve REQ-CORE and REQ-DELETE.
+**Plan:** PLAN-20261112-AGENT-API.P18. **Dependencies:** P17. **Requirements:** REQ-PORTS, REQ-VERIFY; preserve REQ-CORE and REQ-DELETE.
 
 ### Scope
 
@@ -1106,7 +1110,7 @@ One short-lived PR from current main. Write failing integration/conformance test
 
 ## P19: Prepare hidden host-entry selection and shared external behavior tests
 
-**Plan:** PLAN-20261112-AGENT-API.P19. **Dependencies:** P18. **Magnitude:** 700-1,200 LoC added/changed, including tests. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
+**Plan:** PLAN-20261112-AGENT-API.P19. **Dependencies:** P18. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
 
 ### Scope
 
@@ -1152,7 +1156,7 @@ One short-lived PR from current main. Test both paths while both exist; final cu
 
 ## P20: Switch non-interactive CLI to agent-core and delete its old path
 
-**Plan:** PLAN-20261112-AGENT-API.P20. **Dependencies:** P19; approved P14 import, P16 policy fixtures and P17 D20 hook parity/changed-contract tests are prerequisites. **Magnitude:** 1,600-2,600 LoC added/changed, including tests. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
+**Plan:** PLAN-20261112-AGENT-API.P20. **Dependencies:** P19; approved P14 import, P16 policy fixtures and P17 D20 hook parity/changed-contract tests are prerequisites. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
 
 ### Scope
 
@@ -1169,6 +1173,8 @@ headlessDecisions({onAsk: deny|fail|approve}): DecisionPort with presence none; 
 ### Tests first
 
 Requesting a pre-migration session must return a visible import-required failure with `llxprt sessions import <old-file>` guidance, without model/tool dispatch, a successful empty transcript or an automatic import. Import explicitly, then resume the printed new ID and retain its uncertainty/grant-drop/replay notices. Apply P16 parity policies through this host, including mode-filtered restrictions, priority exceptions, regex errors, compound checks and redirection exemptions. An approval-mode change sends one set-preferences command with independently editable layers plus approvalMode and re-evaluates pending decisions. Admin-source refresh/removal sends one set-source-stacks command; verify both source-owned copies change together without replacing independent trust restrictions. Q4/Q5 assertions follow the recorded choice, never a host-side evaluator.
+
+- Mixed session formats (P20): requesting an old-format session returns import-required with `llxprt sessions import <old-file>` guidance, never an empty session; latest/`--continue` resolution is per-host and never crosses formats (a pre-migration latest returns import-required rather than falling back to an older journal); listing shows both formats with an explicit format marker, old entries marked import-required; cross-mode resume requires explicit import first, with no auto-import.
 
 Shared old/new external suite: piped input plus prompt, empty input failure, slash commands and file/MCP resource expansion, JSON/stream JSON framing, quiet/reasoning/profile labels, cancellation and no duplicate committed retry text, auth error/unknown provider before model effect, cleanup aggregation and session resume. New contract cases S9.2/S9.3 plus DecisionPort conformance: immediate response, exact-scope auto-approval only, abort, no re-entry, no human interaction tools. CLI exit matches current documented mapping for setup errors and non-done turn outcomes.
 
@@ -1202,7 +1208,7 @@ One short-lived PR from current main. Test both paths while both exist; final cu
 
 ## P21: Switch zed-acp to one core agent per session
 
-**Plan:** PLAN-20261112-AGENT-API.P21. **Dependencies:** P20. **Magnitude:** 2,000-3,300 LoC added/changed, including tests. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
+**Plan:** PLAN-20261112-AGENT-API.P21. **Dependencies:** P20. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
 
 ### Scope
 
@@ -1250,7 +1256,7 @@ One short-lived PR from current main. Test both paths while both exist; final cu
 
 ## P22: Switch a2a tasks to core agents and typed decisions
 
-**Plan:** PLAN-20261112-AGENT-API.P22. **Dependencies:** P21. **Magnitude:** 1,400-2,400 LoC added/changed, including tests. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
+**Plan:** PLAN-20261112-AGENT-API.P22. **Dependencies:** P21. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
 
 ### Scope
 
@@ -1298,7 +1304,7 @@ One short-lived PR from current main. Test both paths while both exist; final cu
 
 ## P23: Build and test the Ink snapshot/event view reducer
 
-**Plan:** PLAN-20261112-AGENT-API.P23. **Dependencies:** P22; core event/replay contracts from P06/P09. **Magnitude:** 900-1,400 LoC added/changed, including tests. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
+**Plan:** PLAN-20261112-AGENT-API.P23. **Dependencies:** P06/P09 core contracts. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
 
 ### Scope
 
@@ -1340,7 +1346,7 @@ One short-lived PR from current main. Write failing boundary/behavior tests befo
 
 ## P24: Build and test the Ink DecisionPort and dialog queue
 
-**Plan:** PLAN-20261112-AGENT-API.P24. **Dependencies:** P23; DecisionPort conformance from P10. **Magnitude:** 800-1,300 LoC added/changed, including tests. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
+**Plan:** PLAN-20261112-AGENT-API.P24. **Dependencies:** P23; DecisionPort conformance from P10. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
 
 ### Scope
 
@@ -1382,7 +1388,7 @@ One short-lived PR from current main. Write failing boundary/behavior tests befo
 
 ## P25: Extract Ink host-only operations from execution bindings
 
-**Plan:** PLAN-20261112-AGENT-API.P25. **Dependencies:** P24; host-kit services P11-P18. **Magnitude:** 1,300-2,200 LoC added/changed, including tests. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
+**Plan:** PLAN-20261112-AGENT-API.P25. **Dependencies:** P24; host-kit services P11-P18. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
 
 ### Scope
 
@@ -1424,7 +1430,7 @@ One short-lived PR from current main. Write failing boundary/behavior tests befo
 
 ## P26: Remove Ink infrastructure imports and isolate remaining execution wiring
 
-**Plan:** PLAN-20261112-AGENT-API.P26. **Dependencies:** P25. **Magnitude:** 1,000-1,800 LoC added/changed, including tests. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
+**Plan:** PLAN-20261112-AGENT-API.P26. **Dependencies:** P25. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
 
 ### Scope
 
@@ -1452,7 +1458,7 @@ Delete old pure-value definitions only when all consumers import their new ownin
 
 ### Risks
 
-The file count is an inventory, not evidence all imports are trivial. Record exact classified edges and actual changed/moved LoC. This estimate includes changed import lines/tests; mechanical relocations are separately estimated at 2,000-5,000 LoC, not hidden inside P27.
+The file count is an inventory, not evidence all imports are trivial. Record exact classified edges; report actual changed/moved counts in the PR. This includes changed import lines/tests; mechanical relocations are reported in the PR, not hidden inside P27.
 
 ### Verification and boundary retirement
 
@@ -1466,7 +1472,7 @@ One short-lived PR from current main. Write failing boundary/behavior tests befo
 
 ## P27: Switch the interactive Ink CLI to snapshot and event-driven presentation
 
-**Plan:** PLAN-20261112-AGENT-API.P27. **Dependencies:** P26; P23 view reducer, P24 DecisionPort and P25 host operations already green. **Magnitude:** 2,200-3,500 LoC added/changed, including tests. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
+**Plan:** PLAN-20261112-AGENT-API.P27. **Dependencies:** P26; P23 view reducer, P24 DecisionPort and P25 host operations already green. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
 
 ### Scope
 
@@ -1484,6 +1490,8 @@ Host-only subscribeView(agent), inputPort(agent), inkDecisionQueue(): DecisionPo
 
 Requesting a pre-migration session must return a visible import-required failure with `llxprt sessions import <old-file>` guidance, without model/tool dispatch, a successful empty transcript or an automatic import. Import explicitly, then resume the printed new ID and retain its uncertainty/grant-drop/replay notices. Apply P16 parity policies through this host, including mode-filtered restrictions, priority exceptions, regex errors, compound checks and redirection exemptions. An approval-mode change sends one set-preferences command with independently editable layers plus approvalMode and re-evaluates pending decisions. Admin-source refresh/removal sends one set-source-stacks command; verify both source-owned copies change together without replacing independent trust restrictions. Q4/Q5 assertions follow the recorded choice, never a host-side evaluator.
 
+- Mixed session formats (P27, repeating P20 for the interactive host): requesting an old-format session returns import-required with `llxprt sessions import <old-file>` guidance, never an empty session; latest/`--continue` resolution is per-host and never crosses formats (a pre-migration latest returns import-required rather than falling back to an older journal); listing shows both formats with an explicit format marker, old entries marked import-required; cross-mode resume requires explicit import first, with no auto-import.
+
 Shared terminal/UI behavior suite: initial prompt, streamed committed/provisional output, discarded attempt removal, steer/cancel/queue, approval editing and stale preview, plan revise/approve/reject, model/profile switches, auth isolation, context/memory/skills refresh, sessions/rewind, shell/background tasks, tool progress/truncation, keyboard shutdown and failed startup cleanup. Snapshot-to-subscribe race and expired/lagging replay have visible recovery. DecisionPort conformance verifies queued dialogs, request identity, timeout/cancel and unavailable behavior. S9.1/S9.4/S9.5 run through the real view reducer.
 
 Carry the P18 session-admission fixture through this host: two multi-step submits fit a ceiling of two, the third is stopped without a generation, reconnect retains the count and fresh resume starts a new live counter. Keep an independent per-turn max-step assertion. No submit-limit value is translated into maxStepsPerTurn.
@@ -1500,7 +1508,7 @@ Delete temporary packages/cli/src/session/legacy-interactive-entry.tsx, bindAppl
 
 ### Risks
 
-Integration can still expose lifecycle/input timing defects. Do not fold unrelated host operation extraction or import cleanup back into this PR; those are prerequisites with independent exits. UI wiring must not accumulate duplicate history or restore per-field execution callbacks. If prerequisites fail, repair their source behavior before switching; do not merge a half-cutover. Mechanical relocation is accounted in P26, not hidden in this magnitude.
+Integration can still expose lifecycle/input timing defects. Do not fold unrelated host operation extraction or import cleanup back into this PR; those are prerequisites with independent exits. UI wiring must not accumulate duplicate history or restore per-field execution callbacks. If prerequisites fail, repair their source behavior before switching; do not merge a half-cutover. Mechanical relocation is accounted in P26, not hidden in P27.
 
 ### Verification and boundary retirement
 
@@ -1516,7 +1524,7 @@ One short-lived PR from current main. Test both paths while both exist; final cu
 
 ## P28: Delete the old Agent API, preflight and unread Config surface
 
-**Plan:** PLAN-20261112-AGENT-API.P28. **Dependencies:** P27. **Magnitude:** 1,000-1,700 LoC added/changed, including tests. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
+**Plan:** PLAN-20261112-AGENT-API.P28. **Dependencies:** P27. **Requirements:** REQ-HOST, REQ-DELETE, REQ-VERIFY; preserve REQ-CORE and REQ-PORTS.
 
 ### Scope
 
@@ -1542,7 +1550,7 @@ Zero old Agent API/preflight references in production, zero migration flag reads
 
 Delete PolicyEngine and automatic old recording replay/writers when their last production/test-oracle consumers move. Preserve the P16 fixed corpus and expected decisions against new core; remove the old executable parity oracle, not its behavioral assertions. The only pre-migration data reader that survives is P14's explicit offline importer. Assert its dependency closure cannot load old runtime code; no dual-format writer survives.
 
-Expected deletion magnitude is 12,000-25,000 LoC of legacy source/tests/assembly, an estimate to replace with actual diff counts. Do not delete behavioral tests: move their assertions to new public/integration suites; delete only obsolete implementation-specific scaffolding. Remove old RetryOrchestrator path if all generation consumers have migrated, preserving reusable error/auth utilities.
+Delete the legacy surface; measure actual diff counts in the PR, not in this plan. Do not delete behavioral tests: move their assertions to new public/integration suites; delete only obsolete implementation-specific scaffolding. Remove old RetryOrchestrator path if all generation consumers have migrated, preserving reusable error/auth utilities.
 
 ### Risks
 
