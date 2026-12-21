@@ -305,7 +305,7 @@ const TRAP_LINE_PREFIX = 'trap ';
 // action token's own closing quote is consumed by matchCanonicalSingleQuoted,
 // so this is the text that must remain after it.
 const TRAP_LINE_SUFFIX = ' EXIT';
-const TRAP_ACTION_PREFIX = '__code=$?; pgrep -g 0 >';
+const TRAP_ACTION_PREFIX = '__code=$?; set +e; pgrep -g 0 >';
 const TRAP_ACTION_SUFFIX = ' 2>&1; exit $__code';
 
 /**
@@ -618,9 +618,10 @@ export function buildCommandToExecute(
   }
   // Emit an EXIT trap on its own line so a body comment, heredoc, or terminal
   // operator cannot consume the appended pgrep/exit epilogue. The trap action
-  // captures $? before running pgrep and re-exits with it, preserving the
-  // body's exit status. Both the path and the whole action are single-quoted
-  // via singleQuoteForShell so hostile paths stay literal shell data.
+  // captures $? before disabling errexit for pgrep and re-exiting with the
+  // saved status, preserving a successful `set -e` body even when pgrep finds
+  // no processes. Both the path and the whole action are single-quoted via
+  // singleQuoteForShell so hostile paths stay literal shell data.
   // Known boundary: a body that removes (`trap - EXIT`) or replaces the EXIT
   // trap intentionally opts out — our pgrep temp file is not written and the
   // epilogue does not re-emit the exit status. The trap is still the right
